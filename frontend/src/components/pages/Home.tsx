@@ -668,19 +668,19 @@ const Home: React.FC = () => {
           gap: isMobile ? '20px' : '24px',
           width: '100%'
         }}>
-          {[
+          {([
             {
-              title: 'Kelpie',
-              description: 'Automatic spend tracking for iPhone, logged from the alert emails your bank already sends.',
-              tech: ['Swift', 'SwiftUI', 'Next.js', 'Supabase', 'Gmail API'],
+              title: 'RoomGraph',
+              description: 'Multi-photo AI room analyzer that turns 1–8 room photos into a measured 2D floorplan and interactive 3D model, running 100% client-side with your own Gemini API key.',
+              tech: ['TypeScript', 'React', 'Three.js', 'Gemini API', 'IndexedDB', 'Bun'],
               features: [
-                'Every card tap, PayNow and NETS payment logged automatically from bank alert emails, with no Shortcuts or manual entry',
-                'Gmail push pipeline parses DBS/POSB alerts and commits each spend idempotently to the ledger, with anything unreadable held for review',
-                'iPhone, Apple Watch and widget clients with budgets, subscriptions, statement import and a single SGD + INR ledger'
+                'Fuses 1–8 room photos into a normalized, wall-snapped metric 3D scene graph with automatic collision resolution and layout insights',
+                'Interactive 2D SVG floorplan and real-time Three.js 3D viewer with drag, rotate, resize, height handles, and smart wall cutaways',
+                'Natural-language AI layout editing, architectural & photoreal renders, version history, and private browser-only storage with BYOK Gemini'
               ],
-              liveDemoUrl: 'https://kelpie.site',
-              liveDemoLabel: 'Kelpie live site',
-              twitterUrl: 'https://x.com/nottanjune/status/2111028384327458821'
+              liveDemoUrl: 'https://roomgraph-three.vercel.app',
+              liveDemoLabel: 'RoomGraph live demo',
+              githubUrl: 'https://github.com/NotTanJune/RoomGraph'
             },
             {
               title: 'Murmur',
@@ -708,7 +708,16 @@ const Home: React.FC = () => {
               liveDemoLabel: 'Locator demo on GitHub',
               githubUrl: 'https://github.com/NotTanJune/locator',
             }
-          ].map((project, index) => (
+          ] as Array<{
+            title: string;
+            description: string;
+            tech: string[];
+            features: string[];
+            liveDemoUrl?: string;
+            liveDemoLabel?: string;
+            githubUrl?: string;
+            twitterUrl?: string;
+          }>).map((project, index) => (
             <div key={index} style={{
               backgroundColor: colors.mainBg,
               border: `2px solid ${colors.borderColor}`,
@@ -738,8 +747,10 @@ const Home: React.FC = () => {
                 {(() => {
                   const pngSrc = (() => {
                     switch(project.title) {
-                      case 'Kelpie':
-                        return '/images/projects/Kelpie.webp';
+                      case 'RoomGraph':
+                        return '/images/projects/RoomGraph.webp';
+                      case 'CitePatch':
+                        return '/images/projects/CitePatch.webp';
                       case 'Murmur':
                         return '/images/projects/Murmur.webp';
                       case 'Locator (lctr)':

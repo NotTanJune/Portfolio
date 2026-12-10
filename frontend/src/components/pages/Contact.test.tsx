@@ -108,7 +108,24 @@ test('a failed submit does not trigger the 30s cooldown on retry', async () => {
   });
   await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
   expect(screen.queryByText(WAIT_MESSAGE)).not.toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Sent!'));
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/message sent/i));
+});
+
+test('a successful submit replaces the form with a confirmation', async () => {
+  post.mockResolvedValue({ data: { message: 'Sent!' } });
+
+  render(<Contact />);
+
+  now += 4000;
+  await act(async () => {
+    fillAndSubmit();
+  });
+  const status = await screen.findByRole('status');
+  expect(status).toHaveTextContent(/message sent/i);
+  expect(status).toHaveTextContent("Thanks, Ada. I'll get back to you soon.");
+  expect(screen.getByRole('heading', { name: /message sent/i })).toHaveFocus();
+  expect(screen.queryByLabelText('Message')).not.toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 test('a successful submit still starts the 30s cooldown', async () => {
@@ -120,7 +137,10 @@ test('a successful submit still starts the 30s cooldown', async () => {
   await act(async () => {
     fillAndSubmit();
   });
-  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Sent!'));
+  await screen.findByRole('status');
+
+  fireEvent.click(screen.getByRole('button', { name: /send another message/i }));
+  await screen.findByLabelText('Message');
 
   now += 1000;
   await act(async () => {

@@ -2,3 +2,4 @@
 # Cloudflare's always-pass Turnstile test secret (the frontend uses the matching test site key locally).
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 CONTACT_TO=you@example.com
+DEV_ALLOWED_ORIGIN=http://localhost:3000

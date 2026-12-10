@@ -25,16 +25,26 @@ const Projects: React.FC = () => {
     window.scrollTo(0, 0);
   }, []);
 
-  const projects = [
+  const projects: Array<{
+    title: string;
+    description: string;
+    tech: string[];
+    category: string | string[];
+    featured: boolean;
+    GitHub?: string;
+    LiveDemo?: string;
+    LiveDemoLabel?: string;
+    Twitter?: string;
+  }> = [
     {
-      title: 'Kelpie',
-      description: 'Automatic spend tracking for iPhone that logs every card, PayNow and NETS payment from the alert emails your bank already sends. No Shortcuts, no manual entry.',
-      tech: ['Swift', 'SwiftUI', 'Next.js', 'Supabase', 'Gmail API'],
-      category: 'iOS App',
+      title: 'RoomGraph',
+      description: 'Multi-photo AI room analyzer powered by Gemini. Drop 1–8 photos of a room to draft a measured 2D architectural floorplan and interactive Three.js 3D model, rearrange furniture by hand or by asking in plain English, and render photoreal views. Runs 100% client-side with your own Gemini API key.',
+      tech: ['TypeScript', 'React', 'Three.js', 'Gemini API', 'IndexedDB', 'Bun'],
+      category: ['Web App', 'LLM'],
       featured: true,
-      LiveDemo: 'https://kelpie.site',
-      LiveDemoLabel: 'Kelpie live site',
-      Twitter: 'https://x.com/nottanjune/status/2111028384327458821'
+      GitHub: 'https://github.com/NotTanJune/RoomGraph',
+      LiveDemo: 'https://roomgraph-three.vercel.app',
+      LiveDemoLabel: 'RoomGraph live demo'
     },
     {
       title: 'Murmur',
@@ -51,6 +61,14 @@ const Projects: React.FC = () => {
       category: ['Rust Project', 'CLI Tool'],
       featured: true,
       GitHub: 'https://github.com/NotTanJune/locator',
+    },
+    {
+      title: 'CitePatch',
+      description: 'Open-source, self-hosted AI citation audit and patch agent powered by Gemini. Paste any URL to see where AI assistants skip your site, generate a grounded multi-file git patch, and verify Before vs After citation lift on 10 locked questions.',
+      tech: ['TypeScript', 'React', 'Hono', 'Gemini API', 'Bun'],
+      category: ['Web App', 'LLM'],
+      featured: false,
+      GitHub: 'https://github.com/NotTanJune/citepatch'
     },
     {
       title: 'Branch To the Future (bttf)',
@@ -343,8 +361,10 @@ const Projects: React.FC = () => {
                 <img
                   src={(() => {
                     switch(project.title) {
-                      case 'Kelpie':
-                        return '/images/projects/Kelpie.webp';
+                      case 'RoomGraph':
+                        return '/images/projects/RoomGraph.webp';
+                      case 'CitePatch':
+                        return '/images/projects/CitePatch.webp';
                       case 'Murmur':
                         return '/images/projects/Murmur.webp';
                       case 'Locator (lctr)':

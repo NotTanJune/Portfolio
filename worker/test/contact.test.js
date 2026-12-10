@@ -203,3 +203,22 @@ describe('router', () => {
     expect(response.status).toBe(404);
   });
 });
+
+describe('dev CORS', () => {
+  const preflight = (origin) => new Request('https://x/api/contact', { method: 'OPTIONS', headers: { Origin: origin } });
+
+  test('answers the dev origin only when DEV_ALLOWED_ORIGIN is set', async () => {
+    const env = makeEnv({ DEV_ALLOWED_ORIGIN: 'http://localhost:3000' });
+    const ok = await worker.fetch(preflight('http://localhost:3000'), env);
+    expect(ok.status).toBe(204);
+    expect(ok.headers.get('Access-Control-Allow-Origin')).toBe('http://localhost:3000');
+    const other = await worker.fetch(preflight('https://evil.example'), env);
+    expect(other.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+
+  test('sends no CORS headers in production', async () => {
+    const response = await worker.fetch(preflight('http://localhost:3000'), makeEnv());
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBeNull();
+    expect(response.status).toBe(405);
+  });
+});

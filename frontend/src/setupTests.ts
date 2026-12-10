@@ -14,10 +14,6 @@ Object.defineProperty(window, 'matchMedia', {
   }),
 });
 
-jest.mock('./utils/useAnimationRefresh', () => ({
-  useAnimationRefresh: () => undefined,
-}));
-
 jest.mock('react-router-dom', () => {
   const React = require('react');
 

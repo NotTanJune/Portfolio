@@ -118,7 +118,7 @@ const PRESETS = {
 };
 
 const INTRO_LENGTH = { assemble: 1500, rise: 1400, spin: 1800, none: 0 };
-const TILES = 8;
+const TILES = 5;
 const OVERLAP = 2.5;
 const DRAG_THRESHOLD = 5;
 const SPRING = 118;
@@ -299,11 +299,15 @@ const CircularCarousel = ({
   const stageRef = useRef(null);
   const cameraRef = useRef(null);
   const ringRef = useRef(null);
+  const liveRef = useRef(null);
   const cardRefs = useRef([]);
   const wakeRef = useRef(() => {});
   const measureRef = useRef(() => {});
   const activeRef = useRef(0);
   const [active, setActive] = useState(0);
+  const [nearViewport, setNearViewport] = useState(
+    () => typeof IntersectionObserver !== 'function'
+  );
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
   const readyRef = useRef(false);
@@ -388,6 +392,27 @@ const CircularCarousel = ({
   const sourcesKey = incoming.map(item => item.src).join('|');
 
   useEffect(() => {
+    if (nearViewport) return undefined;
+    const root = rootRef.current;
+    if (!root || typeof IntersectionObserver !== 'function') {
+      setNearViewport(true);
+      return undefined;
+    }
+    const io = new IntersectionObserver(
+      entries => {
+        if (entries.some(e => e.isIntersecting)) {
+          setNearViewport(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '500px 0px' }
+    );
+    io.observe(root);
+    return () => io.disconnect();
+  }, [nearViewport]);
+
+  useEffect(() => {
+    if (!nearViewport) return undefined;
     let cancelled = false;
     const next = incomingRef.current;
     const smooth = readyRef.current && next.length === listRef.current.length;
@@ -431,7 +456,7 @@ const CircularCarousel = ({
     return () => {
       cancelled = true;
     };
-  }, [sourcesKey]);
+  }, [sourcesKey, nearViewport]);
 
   useEffect(() => {
     if (!leaving) return undefined;
@@ -447,11 +472,19 @@ const CircularCarousel = ({
     if (!root || !stage || !camera || !ring) return undefined;
     const state = stateRef.current;
     let raf = 0;
-    let visible = true;
+    let visible = typeof IntersectionObserver !== 'function';
+    let lastTransforms = [];
+    let lastDepths = [];
+    let lastCamera = '';
+    let lastRing = '';
 
     const nearest = angle => Math.round(angle / settingsRef.current.step) * settingsRef.current.step;
 
     const measure = () => {
+      lastTransforms = [];
+      lastDepths = [];
+      lastCamera = '';
+      lastRing = '';
       const s = settingsRef.current;
       const rect = root.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
@@ -616,15 +649,25 @@ const CircularCarousel = ({
       const angle = state.angle + spinOffset;
       const R = s.radius * swell;
 
+      let cameraTransform;
+      let ringTransform;
       if (s.axis === 'x') {
-        camera.style.transform = `translate3d(0, 0, ${-R}px) rotateY(${s.tilt + state.yaw}deg) rotateX(${state.pitch}deg)`;
-        ring.style.transform = `rotateX(${-angle}deg)`;
+        cameraTransform = `translate3d(0, 0, ${-R}px) rotateY(${s.tilt + state.yaw}deg) rotateX(${state.pitch}deg)`;
+        ringTransform = `rotateX(${-angle}deg)`;
       } else if (s.layout.inward) {
-        camera.style.transform = `translate3d(0, 0, ${s.perspective - 1}px) rotateX(${s.tilt + state.pitch}deg) rotateY(${state.yaw}deg)`;
-        ring.style.transform = `rotateY(${angle}deg)`;
+        cameraTransform = `translate3d(0, 0, ${s.perspective - 1}px) rotateX(${s.tilt + state.pitch}deg) rotateY(${state.yaw}deg)`;
+        ringTransform = `rotateY(${angle}deg)`;
       } else {
-        camera.style.transform = `translate3d(0, 0, ${-R}px) rotateX(${s.tilt + state.pitch}deg) rotateY(${state.yaw}deg)`;
-        ring.style.transform = `rotateY(${angle}deg)`;
+        cameraTransform = `translate3d(0, 0, ${-R}px) rotateX(${s.tilt + state.pitch}deg) rotateY(${state.yaw}deg)`;
+        ringTransform = `rotateY(${angle}deg)`;
+      }
+      if (cameraTransform !== lastCamera) {
+        lastCamera = cameraTransform;
+        camera.style.transform = cameraTransform;
+      }
+      if (ringTransform !== lastRing) {
+        lastRing = ringTransform;
+        ring.style.transform = ringTransform;
       }
 
       for (let index = 0; index < s.count; index++) {
@@ -643,19 +686,32 @@ const CircularCarousel = ({
           if (s.layout.billboard) transform += ` rotateY(${-(base + angle)}deg)`;
         }
         if (mod.lift) transform += s.axis === 'x' ? ` translateX(${mod.lift}px)` : ` translateY(${mod.lift}px)`;
-        card.style.transform = transform;
+        if (transform !== lastTransforms[index]) {
+          lastTransforms[index] = transform;
+          card.style.transform = transform;
+        }
 
         const world = wrap(base + angle);
         const facing = Math.cos(world * TO_RAD);
         if (s.layout.inward) card.style.visibility = Math.abs(world) > 86 ? 'hidden' : '';
-        const fade = s.depthFade * Math.pow((1 - facing) / 2, 1.25);
-        card.style.setProperty('--cc-depth', fade.toFixed(3));
+        // Quantize to 0.02 steps so --cc-depth only triggers style recalc when visibly changing.
+        const fade = (Math.round(s.depthFade * Math.pow((1 - facing) / 2, 1.25) * 50) / 50).toFixed(2);
+        if (fade !== lastDepths[index]) {
+          lastDepths[index] = fade;
+          card.style.setProperty('--cc-depth', fade);
+        }
       }
 
       const index = ((Math.round(-state.angle / s.step) % s.count) + s.count) % s.count || 0;
       if (index !== activeRef.current) {
         activeRef.current = index;
-        setActive(index);
+        if (s.captions) {
+          setActive(index);
+        } else if (liveRef.current) {
+          const item = listRef.current[index] || listRef.current[0];
+          const text = item ? item.title || item.alt || `Image ${index + 1}` : '';
+          liveRef.current.textContent = `${text}, ${index + 1} of ${s.count}`;
+        }
         onChangeRef.current?.(index);
       }
     };
@@ -706,7 +762,6 @@ const CircularCarousel = ({
       if (!s.draggable) return;
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : 0;
       if (!delta) return;
-      event.preventDefault();
       const perPixel = 180 / (Math.PI * s.radius * state.fit);
       state.target = null;
       state.angle -= delta * perPixel * (s.layout.inward ? -1 : 1);
@@ -719,7 +774,7 @@ const CircularCarousel = ({
       }, 140);
       wake();
     };
-    root.addEventListener('wheel', onWheel, { passive: false });
+    root.addEventListener('wheel', onWheel, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
 
     measure();
@@ -1004,6 +1059,7 @@ const CircularCarousel = ({
             src={item.src}
             alt=""
             draggable={false}
+            loading="lazy"
             decoding="async"
             style={photoStyle}
           />
@@ -1109,7 +1165,7 @@ const CircularCarousel = ({
           </svg>
         </button>
       )}
-      <div className="circular-carousel__live" aria-live={autoRunning ? 'off' : 'polite'} aria-atomic="true">
+      <div ref={liveRef} className="circular-carousel__live" aria-live={autoRunning ? 'off' : 'polite'} aria-atomic="true">
         {`${label}, ${active + 1} of ${count}`}
       </div>
     </div>

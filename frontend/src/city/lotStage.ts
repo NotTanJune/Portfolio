@@ -27,6 +27,8 @@ export interface LotHandle {
 const TURN_PER_MS = (2 * Math.PI) / 26000;
 /** A lot more than this far outside the viewport (in CSS pixels) is not drawn. */
 const MARGIN = 40;
+/** Target ~33fps for continuous card lot rotation to cut WebGL-to-2D copy overhead in half. */
+const FRAME_INTERVAL_MS = 30;
 
 interface Stage { repos: CityRepo[]; maquette: Scene; night: Scene; view: View }
 
@@ -39,6 +41,8 @@ interface Entry {
   hover: boolean;
   /** Needs drawing. Only matters under reduced motion, where nothing redraws by itself. */
   dirty: boolean;
+  /** Tracked via IntersectionObserver when available to avoid per-frame getBoundingClientRect calls. */
+  inView: boolean;
   /** Smoke for the tick last computed, so it is rebuilt only when the 8 Hz tick changes. */
   lifeScene: Scene | null;
   lifeTarget: LotTarget | null;
@@ -60,9 +64,14 @@ let dpr = 1;
 let raster: { view: View; buffer: RasterBuffer; image: ImageData } | null = null;
 let raf = 0;
 let last = 0;
+let lastDraw = 0;
 let lifeMs = 0;
 let styleSeen: Scene['key'] | null = null;
+let blinkSeenScene: Scene | null = null;
+let blinkSeenState = -1;
 let unobserveTheme: (() => void) | null = null;
+let io: IntersectionObserver | null = null;
+const entryByCanvas = new WeakMap<Element, Entry>();
 
 function stageFor(repos: CityRepo[]): Stage {
   if (!stage || stage.repos !== repos) {
@@ -163,25 +172,56 @@ function startUp(): void {
   }
   bound = null;
   styleSeen = null;
+  blinkSeenScene = null;
+  blinkSeenState = -1;
+  lastDraw = 0;
   unobserveTheme = observeTheme(schedule);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('scroll', schedule, { passive: true });
   window.addEventListener('resize', schedule);
+  if (typeof IntersectionObserver === 'function') {
+    io = new IntersectionObserver(
+      (obsEntries) => {
+        let becameVisible = false;
+        for (let i = 0; i < obsEntries.length; i++) {
+          const item = obsEntries[i];
+          const entry = entryByCanvas.get(item.target);
+          if (!entry) continue;
+          if (item.isIntersecting && !entry.inView) {
+            entry.inView = true;
+            entry.dirty = true;
+            becameVisible = true;
+          } else if (!item.isIntersecting) {
+            entry.inView = false;
+          }
+        }
+        if (becameVisible) schedule();
+      },
+      { rootMargin: `${MARGIN}px 0px` },
+    );
+  }
 }
 
 function shutDown(): void {
   if (raf) cancelAnimationFrame(raf);
   raf = 0;
   last = 0;
+  lastDraw = 0;
   lifeMs = 0;
   if (unobserveTheme) unobserveTheme();
   unobserveTheme = null;
+  if (io) {
+    io.disconnect();
+    io = null;
+  }
   document.removeEventListener('visibilitychange', onVisibility);
   window.removeEventListener('scroll', schedule);
   window.removeEventListener('resize', schedule);
   dropRenderer(true);
   bound = null;
   raster = null;
+  blinkSeenScene = null;
+  blinkSeenState = -1;
 }
 
 function softwareBuffer(view: View): { buffer: RasterBuffer; image: ImageData } | null {
@@ -193,7 +233,7 @@ function softwareBuffer(view: View): { buffer: RasterBuffer; image: ImageData } 
   return raster;
 }
 
-function draw(e: Entry, st: Stage, sc: Scene, tick: number, reduce: boolean): void {
+function draw(e: Entry, st: Stage, sc: Scene, tick: number, reduce: boolean, uploadPal: boolean): void {
   const target = e.target;
   const it = target.kind === 'building' ? sc.buildings[target.index] : null;
   // A target from before a repo list change can be out of range for one frame, until its card re-targets it.
@@ -207,7 +247,7 @@ function draw(e: Entry, st: Stage, sc: Scene, tick: number, reduce: boolean): vo
   }
   const smoking = it && !reduce;
   if (renderer && offscreen) {
-    renderer.drawLot(sc, target, e.theta, st.view, { life: smoking ? e.lifeData : null });
+    renderer.drawLot(sc, target, e.theta, st.view, { life: smoking ? e.lifeData : null, uploadPal });
     e.ctx.clearRect(0, 0, e.canvas.width, e.canvas.height);
     e.ctx.drawImage(offscreen, 0, 0);
   } else {
@@ -226,9 +266,13 @@ function frame(now: number): void {
     return;
   }
   const reduce = prefersReducedMotion();
+  const isFirst = last === 0;
   const dt = last ? Math.min(64, now - last) : 0;
   last = now;
-  if (bound !== st) bind(st);
+  if (bound !== st) {
+    bind(st);
+    blinkSeenScene = null;
+  }
   if (!reduce) lifeMs += dt;
 
   const sc = currentStyle() === 'night' ? st.night : st.maquette;
@@ -236,22 +280,44 @@ function frame(now: number): void {
     styleSeen = sc.key;
     for (let i = 0; i < entries.length; i++) entries[i].dirty = true;
   }
-  const tick = reduce ? 0 : lifeTick(lifeMs);
-  applyBlink(sc, tick);
 
-  const vh = window.innerHeight || document.documentElement.clientHeight;
+  let anyDirty = false;
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i];
     if (!reduce) {
       e.speed += ((e.hover ? 5 : 1) - e.speed) * Math.min(1, dt / 240);
       e.theta += dt * TURN_PER_MS * e.speed;
-    } else if (!e.dirty) {
-      continue;
     }
-    const rect = e.canvas.getBoundingClientRect();
-    if (rect.bottom < -MARGIN || rect.top > vh + MARGIN) continue;
-    draw(e, st, sc, tick, reduce);
-    e.dirty = false;
+    if (e.dirty) anyDirty = true;
+  }
+
+  const due = isFirst || anyDirty || reduce || now - lastDraw >= FRAME_INTERVAL_MS;
+  if (due) {
+    lastDraw = now;
+    const tick = reduce ? 0 : lifeTick(lifeMs);
+    const nextBlink = tick % 12 < 6 ? 1 : 0;
+    let needPalUpload = sc !== blinkSeenScene || nextBlink !== blinkSeenState;
+    if (needPalUpload) {
+      applyBlink(sc, tick);
+      blinkSeenScene = sc;
+      blinkSeenState = nextBlink;
+    }
+
+    const useIO = io !== null;
+    const vh = useIO ? 0 : (window.innerHeight || document.documentElement.clientHeight);
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (reduce && !e.dirty) continue;
+      if (useIO) {
+        if (!e.inView) continue;
+      } else {
+        const rect = e.canvas.getBoundingClientRect();
+        if (rect.bottom < -MARGIN || rect.top > vh + MARGIN) continue;
+      }
+      draw(e, st, sc, tick, reduce, needPalUpload);
+      needPalUpload = false;
+      e.dirty = false;
+    }
   }
   // Under reduced motion a frame runs only when something asked for one (a new target, the theme, a scroll).
   if (!reduce) schedule();
@@ -274,6 +340,7 @@ export function acquireLot(canvas: HTMLCanvasElement, repos: CityRepo[], target:
     speed: 1,
     hover: false,
     dirty: true,
+    inView: io === null,
     lifeScene: null,
     lifeTarget: null,
     lifeTick: -1,
@@ -281,6 +348,8 @@ export function acquireLot(canvas: HTMLCanvasElement, repos: CityRepo[], target:
     lifeData: null,
   };
   entries.push(entry);
+  entryByCanvas.set(canvas, entry);
+  if (io) io.observe(canvas);
   if (bound !== st) bind(st);
   else sizeEntry(entry, st.view);
   schedule();
@@ -299,6 +368,8 @@ export function acquireLot(canvas: HTMLCanvasElement, repos: CityRepo[], target:
     release() {
       const i = entries.indexOf(entry);
       if (i < 0) return;
+      if (io) io.unobserve(canvas);
+      entryByCanvas.delete(canvas);
       entries.splice(i, 1);
       if (entries.length === 0) shutDown();
     },

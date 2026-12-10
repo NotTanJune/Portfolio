@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { prefersReducedMotion } from '../utils/motion';
 import './LoadingScreen.css';
 
 interface LoadingScreenProps {
@@ -14,6 +14,7 @@ const MIN_HOLD_99 = 40;      // the "kink": always pause at 99% at least this lo
 const MAX_HOLD_99 = 4000;    // hard cap so a slow/failed asset can never hang the loader
 const FINISH_DURATION = 60;  // 99 -> 100
 const HOLD_AT_100 = 0;       // reveal as soon as 100 is shown
+const EXIT_DURATION = 140;   // fade-out duration
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -21,17 +22,7 @@ const LoadingScreen: React.FC<LoadingScreenProps> = ({
   onLoadingComplete,
   whenReady
 }) => {
-  // Keep the overlay in place while it fades so underlying content is never
-  // revealed from the footer upward during a cold-load handoff.
-  const variants = {
-    visible: { opacity: 1, y: 0, scale: 1 },
-    exit: {
-      opacity: 0,
-      transition: { duration: 0.14, ease: [0.4, 0, 0.2, 1] }
-    }
-  } as const;
-
-  const [show, setShow] = useState(true);
+  const [exiting, setExiting] = useState(false);
   const counterRef = useRef<HTMLSpanElement>(null);
   const onEndRef = useRef(onLoadingComplete);
   const whenReadyRef = useRef(whenReady);
@@ -46,17 +37,12 @@ const LoadingScreen: React.FC<LoadingScreenProps> = ({
     const setText = (v: number) => {
       if (counterRef.current) counterRef.current.textContent = String(v);
     };
-    const sleep = (ms: number) => {
-      const p = new Promise<void>((resolve) => {
+    const sleep = (ms: number) =>
+      new Promise<void>((resolve) => {
         timeouts.push(setTimeout(resolve, ms));
       });
-      return p;
-    };
 
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prefersReduced = prefersReducedMotion();
 
     // Animate a value over `ms` with an ease-out curve, calling onFrame each tick.
     const animate = (from: number, to: number, ms: number, onFrame: (v: number) => void) =>
@@ -104,7 +90,10 @@ const LoadingScreen: React.FC<LoadingScreenProps> = ({
       }
       await sleep(HOLD_AT_100);
       if (cancelled) return;
-      setShow(false);
+      setExiting(true);
+      await sleep(prefersReduced ? 0 : EXIT_DURATION);
+      if (cancelled) return;
+      onEndRef.current?.();
     };
 
     run();
@@ -117,30 +106,17 @@ const LoadingScreen: React.FC<LoadingScreenProps> = ({
   }, []);
 
   return (
-    <AnimatePresence>
-      {show && (
-        <motion.div
-          className="hk-opening"
-          aria-label="Loading"
-          variants={variants}
-          initial="visible"
-          animate="visible"
-          exit="exit"
-          onAnimationComplete={(def) => {
-            if (def === 'exit') {
-              onEndRef.current?.();
-            }
-          }}
-        >
-          <div className="hk-opening__center">
-            <div className="hk-counter-wrapper">
-              <span className="hk-counter" ref={counterRef}>0</span>
-              <span className="hk-percent">%</span>
-            </div>
-          </div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div
+      className={`hk-opening${exiting ? ' hk-opening--exit' : ''}`}
+      aria-label="Loading"
+    >
+      <div className="hk-opening__center">
+        <div className="hk-counter-wrapper">
+          <span className="hk-counter" ref={counterRef}>0</span>
+          <span className="hk-percent">%</span>
+        </div>
+      </div>
+    </div>
   );
 };
 

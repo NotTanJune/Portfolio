@@ -33,6 +33,8 @@
   "scripts": {
     "prestart": "bun scripts/clean-eslint-cache.js",
     "start": "react-scripts start",
+    "dev": "bun run start",
+    "preview": "bunx serve -s build",
     "prebuild": "bun scripts/clean-eslint-cache.js",
     "build": "react-scripts build",
     "test": "react-scripts test",

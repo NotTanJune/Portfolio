@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useRef, useContext, Suspense } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, useInView as fmUseInView, useReducedMotion } from 'framer-motion';
 import ScrollReveal from '../ScrollReveal';
 import AnimatedContent from '../AnimatedContent';
 import Timeline from '../Timeline';
 import { useIsMobile } from '../../utils/useIsMobile';
+import { useInView, useReducedMotion } from '../../utils/motion';
 import CircularCarousel from '../CircularCarousel';
 import { SOCIAL_LINKS } from '../../socialLinks';
-import { colors, CARD_RADIUS, AnimatedSection, AnimationContext } from '../../App';
+import { colors, CARD_RADIUS, AnimatedSection, AnimationContext, prefetchRoute } from '../../App';
 import { XIcon } from '../Icons';
 
 const RepoCity = React.lazy(() => import('../../city/RepoCity'));
@@ -83,21 +83,11 @@ const TechnicalSkills: React.FC = React.memo(() => {
   const isMobile = useIsMobile();
   const { canAnimate } = useContext(AnimationContext);
   const containerRef = useRef<HTMLDivElement>(null);
-  const isInView = fmUseInView(containerRef, { amount: 0.2, once: true });
+  const isInView = useInView(containerRef, { threshold: 0.2, once: true });
   const reduce = useReducedMotion();
 
   const tabs = Object.keys(skillsData);
-
-  const containerVariants = {
-    hidden: {},
-    visible: {}
-  } as const;
-
-  const itemVariants = reduce
-    ? ({ hidden: { opacity: 0 }, visible: { opacity: 1 } } as const)
-    : ({ hidden: { opacity: 0, y: 8 }, visible: { opacity: 1, y: 0 } } as const);
-
-  const animateState = canAnimate && isInView ? 'visible' : 'hidden';
+  const visible = reduce || (canAnimate && isInView);
 
   return (
     <div style={{ width: '100%' }}>
@@ -121,15 +111,13 @@ const TechnicalSkills: React.FC = React.memo(() => {
           width: isMobile ? '100%' : 'auto'
         }}>
           {tabs.map((tab) => (
-            <motion.button
+            <button
               type="button"
               key={tab}
               aria-pressed={activeTab === tab}
               onClick={() => {
                 if (tab !== activeTab) setActiveTab(tab);
               }}
-              whileTap={{ scale: 0.96 }}
-              transition={{ duration: 0.08, ease: 'easeOut' }}
               style={{
                 position: 'relative',
                 display: 'inline-flex',
@@ -139,7 +127,7 @@ const TechnicalSkills: React.FC = React.memo(() => {
                 whiteSpace: 'nowrap',
                 fontSize: isMobile ? '0.75rem' : '0.875rem',
                 fontWeight: '800',
-                transition: 'background-color 80ms ease-out, color 80ms ease-out',
+                transition: 'background-color 80ms ease-out, color 80ms ease-out, transform 80ms ease-out',
                 padding: isMobile ? '6px 12px' : '8px 16px',
                 borderRadius: '6px',
                 backgroundColor: activeTab === tab ? colors.buttonPrimary : 'transparent',
@@ -151,19 +139,19 @@ const TechnicalSkills: React.FC = React.memo(() => {
               }}
               onMouseEnter={(e) => {
                 if (activeTab !== tab) {
-                  (e.target as HTMLElement).style.backgroundColor = colors.accentHover;
-                  (e.target as HTMLElement).style.color = colors.primaryText;
+                  e.currentTarget.style.backgroundColor = colors.accentHover;
+                  e.currentTarget.style.color = colors.primaryText;
                 }
               }}
               onMouseLeave={(e) => {
                 if (activeTab !== tab) {
-                  (e.target as HTMLElement).style.backgroundColor = 'transparent';
-                  (e.target as HTMLElement).style.color = colors.primaryText;
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                  e.currentTarget.style.color = colors.primaryText;
                 }
               }}
             >
               {tab}
-            </motion.button>
+            </button>
           ))}
         </div>
       </div>
@@ -178,12 +166,9 @@ const TechnicalSkills: React.FC = React.memo(() => {
           maxWidth: isMobile ? '640px' : '1000px',
           margin: '0 auto'
         }}>
-          <motion.div
+          <div
             key={activeTab}
             ref={containerRef}
-            variants={containerVariants}
-            initial="hidden"
-            animate={animateState}
             style={{
               display: 'flex',
               flexWrap: 'wrap',
@@ -195,14 +180,8 @@ const TechnicalSkills: React.FC = React.memo(() => {
             }}
           >
           {skillsData[activeTab as keyof typeof skillsData].map((skill, index) => (
-            <motion.div
+            <div
               key={`${activeTab}-skill-${index}`}
-              variants={itemVariants}
-              transition={{
-                duration: reduce ? 0 : 0.14,
-                delay: 0,
-                ease: [0.4, 0, 0.2, 1]
-              }}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -215,7 +194,11 @@ const TechnicalSkills: React.FC = React.memo(() => {
                 borderRadius: '6px',
                 fontSize: isMobile ? '0.75rem' : '0.875rem',
                 fontWeight: '500',
-                transition: 'background-color 0.1s ease, border-color 0.3s ease, color 0.3s ease',
+                opacity: visible ? 1 : 0,
+                transform: visible ? 'none' : 'translate3d(0, 8px, 0)',
+                transition: reduce
+                  ? 'background-color 0.1s ease, border-color 0.2s ease, color 0.2s ease'
+                  : 'opacity 0.14s cubic-bezier(0.4, 0, 0.2, 1), transform 0.14s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.1s ease, border-color 0.2s ease, color 0.2s ease',
                 flex: isMobile ? '0 1 150px' : '0 1 200px',
                 minWidth: isMobile ? '120px' : '160px',
                 maxWidth: isMobile ? '180px' : '220px',
@@ -225,14 +208,14 @@ const TechnicalSkills: React.FC = React.memo(() => {
                 whiteSpace: 'nowrap',
               }}
               onMouseEnter={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = colors.buttonPrimary;
-                (e.target as HTMLElement).style.borderColor = colors.accentText;
-                (e.target as HTMLElement).style.color = colors.white;
+                e.currentTarget.style.backgroundColor = colors.buttonPrimary;
+                e.currentTarget.style.borderColor = colors.accentText;
+                e.currentTarget.style.color = colors.white;
               }}
               onMouseLeave={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = colors.mainBg;
-                (e.target as HTMLElement).style.borderColor = colors.borderColor;
-                (e.target as HTMLElement).style.color = colors.primaryText;
+                e.currentTarget.style.backgroundColor = colors.mainBg;
+                e.currentTarget.style.borderColor = colors.borderColor;
+                e.currentTarget.style.color = colors.primaryText;
               }}
             >
               {skill.icon.startsWith('/') ? (
@@ -257,9 +240,9 @@ const TechnicalSkills: React.FC = React.memo(() => {
                 <span style={{ fontSize: isMobile ? '18px' : '20px' }}>{skill.icon}</span>
               )}
               {skill.name}
-            </motion.div>
+            </div>
           ))}
-          </motion.div>
+          </div>
         </div>
       </div>
     </div>
@@ -269,6 +252,8 @@ const TechnicalSkills: React.FC = React.memo(() => {
 const Home: React.FC = () => {
   const isMobile = useIsMobile();
   const aboutTextRef = useRef<HTMLDivElement>(null);
+  const cityAnchorRef = useRef<HTMLDivElement>(null);
+  const shouldMountCity = useInView(cityAnchorRef, { rootMargin: '500px 0px', once: true });
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -280,7 +265,7 @@ const Home: React.FC = () => {
       backgroundColor: colors.mainBg,
       color: colors.primaryText,
       width: '100%',
-      overflowX: 'hidden'
+      overflowX: 'clip'
     }}>
       {/* Hero Section */}
       <section style={{
@@ -368,6 +353,8 @@ const Home: React.FC = () => {
             }}>
             <Link
               to="/projects"
+              onFocus={() => prefetchRoute('/projects')}
+              onTouchStart={() => prefetchRoute('/projects')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -376,7 +363,7 @@ const Home: React.FC = () => {
                 whiteSpace: 'nowrap',
                 fontSize: '0.875rem',
                 fontWeight: '600',
-                transition: 'all 0.3s ease',
+                transition: 'background-color 0.2s ease',
                 padding: '0 24px',
                 height: '40px',
                 borderRadius: '6px',
@@ -387,20 +374,23 @@ const Home: React.FC = () => {
                 boxShadow: '0 1px 2px 0 rgba(0, 0, 0, 0.05)'
               }}
               onMouseEnter={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = colors.buttonHover;
+                prefetchRoute('/projects');
+                e.currentTarget.style.backgroundColor = colors.buttonHover;
               }}
               onMouseLeave={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = colors.buttonPrimary;
+                e.currentTarget.style.backgroundColor = colors.buttonPrimary;
               }}
             >
               View My Work
-              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginLeft: '8px', transition: 'transform 0.3s ease' }}>
+              <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginLeft: '8px', transition: 'transform 0.2s ease' }}>
                 <path d="M5 12h14"></path>
                 <path d="m12 5 7 7-7 7"></path>
               </svg>
             </Link>
             <Link
               to="/resume"
+              onFocus={() => prefetchRoute('/resume')}
+              onTouchStart={() => prefetchRoute('/resume')}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -409,7 +399,7 @@ const Home: React.FC = () => {
                 whiteSpace: 'nowrap',
                 fontSize: '0.875rem',
                 fontWeight: '600',
-                transition: 'all 0.3s ease',
+                transition: 'background-color 0.2s ease, color 0.2s ease',
                 padding: '0 24px',
                 height: '40px',
                 borderRadius: '6px',
@@ -420,12 +410,13 @@ const Home: React.FC = () => {
                 boxShadow: '0 1px 2px 0 rgba(0, 0, 0, 0.05)'
               }}
               onMouseEnter={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = colors.fernGreen;
-                (e.target as HTMLElement).style.color = colors.white;
+                prefetchRoute('/resume');
+                e.currentTarget.style.backgroundColor = colors.fernGreen;
+                e.currentTarget.style.color = colors.white;
               }}
               onMouseLeave={(e) => {
-                (e.target as HTMLElement).style.backgroundColor = 'transparent';
-                (e.target as HTMLElement).style.color = colors.primaryText;
+                e.currentTarget.style.backgroundColor = 'transparent';
+                e.currentTarget.style.color = colors.primaryText;
               }}
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '8px' }}>
@@ -655,10 +646,12 @@ const Home: React.FC = () => {
         </div>
         </AnimatedSection>
 
-        <div style={{ marginBottom: isMobile ? '40px' : '60px', minHeight: isMobile ? 540 : 640 }}>
-          <Suspense fallback={null}>
-            <RepoCity />
-          </Suspense>
+        <div ref={cityAnchorRef} style={{ marginBottom: isMobile ? '40px' : '60px', minHeight: isMobile ? 540 : 640 }}>
+          {shouldMountCity && (
+            <Suspense fallback={null}>
+              <RepoCity />
+            </Suspense>
+          )}
         </div>
 
         <AnimatedContent>
@@ -728,7 +721,8 @@ const Home: React.FC = () => {
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
-              transition: 'all 0.3s ease'
+              transition: 'border-color 0.2s ease',
+              contain: 'layout style'
             }}
             onMouseEnter={(e) => {
               e.currentTarget.style.borderColor = colors.accentText;
@@ -741,8 +735,7 @@ const Home: React.FC = () => {
                 aspectRatio: '16 / 9',
                 overflow: 'hidden',
                 marginBottom: '16px',
-                borderRadius: CARD_RADIUS,
-                WebkitMaskImage: '-webkit-radial-gradient(white, black)'
+                borderRadius: CARD_RADIUS
               }}>
                 {(() => {
                   const pngSrc = (() => {
@@ -807,11 +800,6 @@ const Home: React.FC = () => {
                           height: '100%',
                           objectFit: 'contain',
                           objectPosition: 'center',
-                          transition: 'transform 0.3s ease',
-                          imageRendering: '-webkit-optimize-contrast',
-                          backfaceVisibility: 'hidden',
-                          transform: 'translateZ(0)',
-                          willChange: 'transform',
                           borderRadius: CARD_RADIUS,
                           display: 'block'
                         }}
@@ -1071,6 +1059,8 @@ const Home: React.FC = () => {
         <div style={{ textAlign: 'center', marginTop: '32px' }}>
           <Link
             to="/projects"
+            onFocus={() => prefetchRoute('/projects')}
+            onTouchStart={() => prefetchRoute('/projects')}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -1080,7 +1070,7 @@ const Home: React.FC = () => {
               borderRadius: '6px',
               fontSize: '0.875rem',
               fontWeight: '500',
-              transition: 'all 0.3s ease',
+              transition: 'background-color 0.2s ease, color 0.2s ease',
               border: `1px solid ${colors.borderColor}`,
               backgroundColor: colors.mainBg,
               boxShadow: '0 1px 2px 0 rgba(0, 0, 0, 0.05)',
@@ -1090,12 +1080,13 @@ const Home: React.FC = () => {
               textDecoration: 'none'
             }}
             onMouseEnter={(e) => {
-              (e.target as HTMLElement).style.backgroundColor = colors.fernGreen;
-              (e.target as HTMLElement).style.color = colors.white;
+              prefetchRoute('/projects');
+              e.currentTarget.style.backgroundColor = colors.fernGreen;
+              e.currentTarget.style.color = colors.white;
             }}
             onMouseLeave={(e) => {
-              (e.target as HTMLElement).style.backgroundColor = colors.mainBg;
-              (e.target as HTMLElement).style.color = colors.primaryText;
+              e.currentTarget.style.backgroundColor = colors.mainBg;
+              e.currentTarget.style.color = colors.primaryText;
             }}
           >
             View All Projects

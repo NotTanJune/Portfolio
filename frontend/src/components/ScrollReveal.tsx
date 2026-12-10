@@ -1,10 +1,6 @@
 import React, { useEffect, useRef, useMemo } from 'react';
-import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-
+import { prefersReducedMotion } from '../utils/motion';
 import './ScrollReveal.css';
-
-gsap.registerPlugin(ScrollTrigger);
 
 interface ScrollRevealProps {
   children: React.ReactNode;
@@ -25,6 +21,8 @@ interface ScrollRevealProps {
   as?: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6' | 'p' | 'div';
 }
 
+const clamp = (v: number, min: number, max: number) => (v < min ? min : v > max ? max : v);
+
 const ScrollReveal: React.FC<ScrollRevealProps> = ({
   children,
   scrollContainerRef,
@@ -32,11 +30,8 @@ const ScrollReveal: React.FC<ScrollRevealProps> = ({
   baseOpacity = 0.15,
   baseRotation = 3,
   blurStrength = 4,
-  stagger = 0.02,
   containerClassName = '',
   textClassName = '',
-  rotationEnd = 'top center',
-  wordAnimationEnd = 'top center',
   style,
   textStyle,
   as: Tag = 'h2'
@@ -59,94 +54,113 @@ const ScrollReveal: React.FC<ScrollRevealProps> = ({
     const el = containerRef.current;
     if (!el) return;
 
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const words = Array.from(el.querySelectorAll<HTMLElement>('.word'));
+    if (words.length === 0) return;
 
-    const scroller =
-      scrollContainerRef && scrollContainerRef.current ? scrollContainerRef.current : window;
-    const wordElements = el.querySelectorAll<HTMLElement>('.word');
-
-    // Reduced motion: show everything immediately, no scroll-linked animation.
-    if (prefersReduced) {
-      gsap.set(el, { rotate: 0 });
-      gsap.set(wordElements, { opacity: 1, filter: 'blur(0px)' });
+    if (prefersReducedMotion()) {
+      if (baseRotation !== 0) el.style.transform = '';
+      for (let i = 0; i < words.length; i++) {
+        words[i].style.opacity = '1';
+        if (enableBlur) words[i].style.filter = 'none';
+      }
       return;
     }
 
-    const triggers: ScrollTrigger[] = [];
+    const scroller: HTMLElement | Window =
+      scrollContainerRef && scrollContainerRef.current ? scrollContainerRef.current : window;
 
-    if (baseRotation !== 0) {
-      const rotateTween = gsap.fromTo(
-        el,
-        { transformOrigin: '0% 50%', rotate: baseRotation },
-        {
-          ease: 'none',
-          rotate: 0,
-          scrollTrigger: {
-            trigger: el,
-            scroller,
-            start: 'top bottom-=10%',
-            end: rotationEnd,
-            scrub: true
+    const count = words.length;
+    const lastOpacities = new Array<string>(count).fill('');
+    let lastProgress = -1;
+    let raf = 0;
+    let active = false;
+
+    const applyProgress = (progress: number) => {
+      if (Math.abs(progress - lastProgress) < 0.002) return;
+      lastProgress = progress;
+
+      if (baseRotation !== 0) {
+        const deg = baseRotation * (1 - progress);
+        el.style.transformOrigin = '0% 50%';
+        el.style.transform = deg < 0.05 ? '' : `rotate(${deg.toFixed(2)}deg)`;
+      }
+
+      const spread = 0.65;
+      const span = 1 - spread;
+      for (let i = 0; i < count; i++) {
+        const wordStart = count > 1 ? (i / (count - 1)) * spread : 0;
+        const p = clamp((progress - wordStart) / span, 0, 1);
+        const op = (baseOpacity + (1 - baseOpacity) * p).toFixed(2);
+        if (op !== lastOpacities[i]) {
+          lastOpacities[i] = op;
+          words[i].style.opacity = op;
+          if (enableBlur) {
+            const blur = ((1 - p) * blurStrength).toFixed(1);
+            words[i].style.filter = blur === '0.0' ? '' : `blur(${blur}px)`;
           }
-        }
-      );
-      if (rotateTween.scrollTrigger) triggers.push(rotateTween.scrollTrigger);
-    }
-
-    const opacityTween = gsap.fromTo(
-      wordElements,
-      { opacity: baseOpacity, willChange: 'opacity' },
-      {
-        ease: 'none',
-        opacity: 1,
-        stagger,
-        scrollTrigger: {
-          trigger: el,
-          scroller,
-          start: 'top bottom-=15%',
-          end: wordAnimationEnd,
-          scrub: true
         }
       }
-    );
-    if (opacityTween.scrollTrigger) triggers.push(opacityTween.scrollTrigger);
+    };
 
-    if (enableBlur) {
-      const blurTween = gsap.fromTo(
-        wordElements,
-        { filter: `blur(${blurStrength}px)` },
-        {
-          ease: 'none',
-          filter: 'blur(0px)',
-          stagger,
-          scrollTrigger: {
-            trigger: el,
-            scroller,
-            start: 'top bottom-=15%',
-            end: wordAnimationEnd,
-            scrub: true
+    const update = () => {
+      raf = 0;
+      const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      const rect = el.getBoundingClientRect();
+      // Match the previous ScrollTrigger range: top bottom-=15% -> top center
+      const startY = vh * 0.85;
+      const endY = vh * 0.5;
+      const progress = clamp((startY - rect.top) / Math.max(1, startY - endY), 0, 1);
+      applyProgress(progress);
+    };
+
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(update);
+    };
+
+    const attach = () => {
+      if (active) return;
+      active = true;
+      scroller.addEventListener('scroll', schedule, { passive: true });
+      window.addEventListener('resize', schedule, { passive: true });
+      update();
+    };
+
+    const detach = () => {
+      if (!active) return;
+      active = false;
+      scroller.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+
+    update();
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver === 'function') {
+      io = new IntersectionObserver(
+        (entries) => {
+          const intersecting = entries[entries.length - 1]?.isIntersecting ?? false;
+          if (intersecting) attach();
+          else {
+            update();
+            detach();
           }
-        }
+        },
+        { rootMargin: '120px 0px' }
       );
-      if (blurTween.scrollTrigger) triggers.push(blurTween.scrollTrigger);
+      io.observe(el);
+    } else {
+      attach();
     }
 
     return () => {
-      triggers.forEach(t => t.kill());
+      if (io) io.disconnect();
+      detach();
     };
-  }, [
-    scrollContainerRef,
-    enableBlur,
-    baseRotation,
-    baseOpacity,
-    rotationEnd,
-    wordAnimationEnd,
-    blurStrength,
-    stagger
-  ]);
+  }, [scrollContainerRef, enableBlur, baseRotation, baseOpacity, blurStrength]);
 
   return (
     <Tag

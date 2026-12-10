@@ -1,0 +1,126 @@
+/* General responsive adjustments */
+.contact-container {
+  padding: 0 20px !important;
+  padding-top: 120px !important;
+  padding-bottom: 80px !important;
+}
+
+/* Below 860px the wide form column and the 360px links column no longer both fit: stack them. */
+@media (max-width: 860px) {
+  .contact-grid {
+    grid-template-columns: 1fr !important;
+    max-width: 600px !important;
+  }
+}
+
+/* Tablet and mobile - single column */
+@media (max-width: 768px) {
+  .contact-container {
+    padding: 0 16px !important;
+    padding-top: 100px !important;
+    padding-bottom: 60px !important;
+  }
+  .contact-grid {
+    grid-template-columns: 1fr !important;
+    gap: 24px !important;
+    max-width: 600px !important;
+  }
+}
+
+/* Mobile adjustments */
+@media (max-width: 480px) {
+  .contact-container {
+    padding: 0 12px !important;
+    padding-top: 80px !important;
+    padding-bottom: 40px !important;
+  }
+  .contact-grid {
+    gap: 20px !important;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .contact-send-another:hover {
+    background-color: var(--contact-hover-bg) !important;
+  }
+}
+
+/* Scoped fixes for contact page only */
+.contact-container input,
+.contact-container textarea,
+.contact-container button,
+.contact-container select,
+.contact-container a {
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+}
+/* min-width: 0 stops grid and flex children overflowing without overriding their own max-widths. */
+.contact-container div {
+  min-width: 0;
+  box-sizing: border-box !important;
+}
+
+.contact-sent-card {
+  animation: contact-sent-enter 0.25s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.contact-sent-icon {
+  animation: contact-icon-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.contact-sent-check {
+  stroke-dasharray: 44;
+  stroke-dashoffset: 44;
+  animation: contact-check-draw 0.4s cubic-bezier(0.23, 1, 0.32, 1) 0.15s forwards;
+}
+
+.contact-form-enter {
+  animation: contact-fade-in 0.18s cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+@keyframes contact-sent-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes contact-icon-pop {
+  from {
+    transform: scale(0.9);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes contact-check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes contact-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .contact-sent-card,
+  .contact-sent-icon,
+  .contact-form-enter {
+    animation: none;
+  }
+  .contact-sent-check {
+    stroke-dashoffset: 0;
+    animation: none;
+  }
+}

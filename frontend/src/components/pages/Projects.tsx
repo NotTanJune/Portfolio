@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useIsMobile } from '../../utils/useIsMobile';
 import { hoverStyleHandlers } from '../../utils/styleHelpers';
 import { GitHubIcon, ExternalLinkIcon, XIcon } from '../Icons';
@@ -8,34 +8,44 @@ import ProjectLot from '../../city/ProjectLot';
 import { useCityData } from '../../city/useCityData';
 import { PARK_COUNT } from '../../city/parks';
 
-// Matches on the repo name whatever the owner, so the owner's fork
-// `GenAI-for-Visual-Synthesis` finds the card that links to its upstream.
-const repoKey = (project: { GitHub?: string }) => {
-  const m = project.GitHub && project.GitHub.match(/github\.com\/[^/]+\/([^/#?]+)/i);
-  return m ? m[1].toLowerCase() : null;
+interface ProjectItem {
+  title: string;
+  description: string;
+  tech: string[];
+  category: string | string[];
+  featured: boolean;
+  GitHub?: string;
+  LiveDemo?: string;
+  LiveDemoLabel?: string;
+  Twitter?: string;
+}
+
+const FILTERS = ['All', 'Web App', 'iOS App', 'macOS App', 'ML Model', 'C++ Project', 'Robotics Project', 'Rust Project', 'CLI Tool', 'Deep Learning Model', 'LLM'];
+
+const PROJECT_IMAGES: Record<string, string> = {
+  'RoomGraph': '/images/projects/RoomGraph.webp',
+  'CitePatch': '/images/projects/CitePatch.webp',
+  'Murmur': '/images/projects/Murmur.webp',
+  'Locator (lctr)': '/images/projects/lctr.webp',
+  'Branch To the Future (bttf)': '/images/projects/bttf.webp',
+  'LatentSDF': '/images/projects/latent.webp',
+  'Social Media AI Detector': '/images/projects/LLM.webp',
+  'DevDéx': '/images/projects/DevDex.webp',
+  'Profile Quest': '/images/projects/ProfileQuest.webp',
+  'Every Round': '/images/projects/Every-Round.webp',
+  'Anglerfish': '/images/projects/AnglerFish.webp',
+  'SentiStock': '/images/projects/SentiStock.webp',
+  'Vehicle Remix Studio': '/images/projects/VehicleRemixStudio.webp',
+  'StrAIt': '/images/projects/strait.webp',
+  'Grab a Degree': '/images/projects/GrabADegree.webp',
+  'Portfolio Website': '/images/projects/Portfolio.webp',
+  'Book My Ticket': '/images/projects/BMT.webp',
+  'Harbour': '/images/projects/Harbour.webp',
+  'Remote Control Robot': '/images/projects/RPi.webp',
+  'Binary Classification ML Model': '/images/projects/MLModel.webp',
 };
 
-const Projects: React.FC = () => {
-  const [filter, setFilter] = useState('All');
-  const isMobile = useIsMobile();
-  const city = useCityData();
-  const filters = ['All', 'Web App', 'iOS App', 'macOS App', 'ML Model', 'C++ Project', 'Robotics Project', 'Rust Project', 'CLI Tool', 'Deep Learning Model', 'LLM'];
-
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, []);
-
-  const projects: Array<{
-    title: string;
-    description: string;
-    tech: string[];
-    category: string | string[];
-    featured: boolean;
-    GitHub?: string;
-    LiveDemo?: string;
-    LiveDemoLabel?: string;
-    Twitter?: string;
-  }> = [
+const PROJECTS: ProjectItem[] = [
     {
       title: 'RoomGraph',
       description: 'Multi-photo AI room analyzer powered by Gemini. Drop 1–8 photos of a room to draft a measured 2D architectural floorplan and interactive Three.js 3D model, rearrange furniture by hand or by asking in plain English, and render photoreal views. Runs 100% client-side with your own Gemini API key.',
@@ -205,28 +215,48 @@ const Projects: React.FC = () => {
       featured: false,
       GitHub: 'https://github.com/NotTanJune/Portfolio'
     },
+];
 
-  ];
+// Matches on the repo name whatever the owner, so the owner's fork
+// `GenAI-for-Visual-Synthesis` finds the card that links to its upstream.
+const repoKey = (project: { GitHub?: string }) => {
+  const m = project.GitHub && project.GitHub.match(/github\.com\/[^/]+\/([^/#?]+)/i);
+  return m ? m[1].toLowerCase() : null;
+};
+
+const Projects: React.FC = () => {
+  const [filter, setFilter] = useState('All');
+  const isMobile = useIsMobile();
+  const city = useCityData();
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
 
   // What every project shows on its card: its repo's building, or a park. Worked out over the full list,
   // not the filtered one, so a card keeps its park when the filter changes.
-  const inCity: Record<string, boolean> = {};
-  city.repos.forEach(r => { inCity[r.name.toLowerCase()] = true; });
-  let nextPark = 0;
-  const lots: Record<string, { repoName: string | null; park: number }> = {};
-  projects.forEach(p => {
-    const key = repoKey(p);
-    lots[p.title] = key && inCity[key]
-      ? { repoName: key, park: 0 }
-      : { repoName: null, park: nextPark++ % PARK_COUNT };
-  });
-
-  const filteredProjects = filter === 'All'
-    ? projects
-    : projects.filter(project => {
-      const categories = Array.isArray(project.category) ? project.category : [project.category];
-      return categories.includes(filter);
+  const lots = useMemo(() => {
+    const inCity: Record<string, boolean> = {};
+    city.repos.forEach(r => { inCity[r.name.toLowerCase()] = true; });
+    let nextPark = 0;
+    const map: Record<string, { repoName: string | null; park: number }> = {};
+    PROJECTS.forEach(p => {
+      const key = repoKey(p);
+      map[p.title] = key && inCity[key]
+        ? { repoName: key, park: 0 }
+        : { repoName: null, park: nextPark++ % PARK_COUNT };
     });
+    return map;
+  }, [city.repos]);
+
+  const filteredProjects = useMemo(() => (
+    filter === 'All'
+      ? PROJECTS
+      : PROJECTS.filter(project => {
+        const categories = Array.isArray(project.category) ? project.category : [project.category];
+        return categories.includes(filter);
+      })
+  ), [filter]);
 
   return (
     <div style={{
@@ -235,7 +265,7 @@ const Projects: React.FC = () => {
       color: colors.primaryText,
       paddingTop: isMobile ? '100px' : '120px',
       width: '100%',
-      overflowX: 'hidden'
+      overflowX: 'clip'
     }}>
       <div style={{
         maxWidth: '1200px',
@@ -278,7 +308,7 @@ const Projects: React.FC = () => {
             flexWrap: 'wrap',
             padding: isMobile ? '0 10px' : '0'
           }}>
-          {filters.map((filterItem) => (
+          {FILTERS.map((filterItem) => (
             <button
               key={filterItem}
               type="button"
@@ -292,7 +322,7 @@ const Projects: React.FC = () => {
                 whiteSpace: 'nowrap',
                 fontSize: isMobile ? '0.8rem' : '0.875rem',
                 fontWeight: '500',
-                transition: 'all 0.3s ease',
+                transition: 'background-color 0.2s ease, color 0.2s ease',
                 padding: isMobile ? '0 12px' : '0 16px',
                 height: '36px',
                 borderRadius: '6px',
@@ -340,7 +370,8 @@ const Projects: React.FC = () => {
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
-              transition: 'all 0.3s ease',
+              transition: 'border-color 0.2s ease',
+              contain: 'layout style',
               position: 'relative'
             }}
             onMouseEnter={(e) => {
@@ -355,56 +386,10 @@ const Projects: React.FC = () => {
                 aspectRatio: '16 / 9',
                 overflow: 'hidden',
                 marginBottom: '16px',
-                borderRadius: CARD_RADIUS,
-                WebkitMaskImage: '-webkit-radial-gradient(white, black)'
+                borderRadius: CARD_RADIUS
               }}>
                 <img
-                  src={(() => {
-                    switch(project.title) {
-                      case 'RoomGraph':
-                        return '/images/projects/RoomGraph.webp';
-                      case 'CitePatch':
-                        return '/images/projects/CitePatch.webp';
-                      case 'Murmur':
-                        return '/images/projects/Murmur.webp';
-                      case 'Locator (lctr)':
-                        return '/images/projects/lctr.webp';
-                      case 'Branch To the Future (bttf)':
-                        return '/images/projects/bttf.webp';
-                      case 'LatentSDF':
-                        return '/images/projects/latent.webp';
-                      case 'Social Media AI Detector':
-                        return '/images/projects/LLM.webp';
-                      case 'DevDéx':
-                        return '/images/projects/DevDex.webp';
-                      case 'Profile Quest':
-                        return '/images/projects/ProfileQuest.webp';
-                      case 'Every Round':
-                        return '/images/projects/Every-Round.webp';
-                      case 'Anglerfish':
-                        return '/images/projects/AnglerFish.webp';
-                      case 'SentiStock':
-                        return '/images/projects/SentiStock.webp';
-                      case 'Vehicle Remix Studio':
-                        return '/images/projects/VehicleRemixStudio.webp';
-                      case 'StrAIt':
-                        return '/images/projects/strait.webp';
-                      case 'Grab a Degree':
-                        return '/images/projects/GrabADegree.webp';
-                      case 'Portfolio Website':
-                        return '/images/projects/Portfolio.webp';
-                      case 'Book My Ticket':
-                        return '/images/projects/BMT.webp';
-                      case 'Harbour':
-                        return '/images/projects/Harbour.webp';
-                      case 'Remote Control Robot':
-                        return '/images/projects/RPi.webp';
-                      case 'Binary Classification ML Model':
-                        return '/images/projects/MLModel.webp';
-                      default:
-                        return '/images/projects/Portfolio.webp';
-                    }
-                  })()}
+                  src={PROJECT_IMAGES[project.title] ?? '/images/projects/Portfolio.webp'}
                   alt={project.title}
                   loading="lazy"
                   decoding="async"
@@ -413,11 +398,6 @@ const Projects: React.FC = () => {
                     height: '100%',
                     objectFit: 'contain',
                     objectPosition: 'center',
-                    transition: 'transform 0.3s ease',
-                    imageRendering: '-webkit-optimize-contrast',
-                    backfaceVisibility: 'hidden',
-                    transform: 'translateZ(0)',
-                    willChange: 'transform',
                     borderRadius: CARD_RADIUS,
                     display: 'block'
                   }}

@@ -7,7 +7,7 @@ import { createGLRenderer, GLRenderer, lifeInstanceData } from './gl';
 import { viewFor } from './layout';
 import { lifeInstances, lifeTick } from './life';
 import { createRasterBuffer, pick, rasterize, RasterTarget } from './raster';
-import { computeLighting, makeScene, placeItems } from './scene';
+import { applyBlink, computeLighting, faceTones, makeScene, placeItems } from './scene';
 import { LifeInstance, Scene } from './types';
 import { useCityData } from './useCityData';
 
@@ -89,8 +89,9 @@ const RepoCity: React.FC = () => {
     let lastWidth = 0;
     let scale = 1;
     let artPx = 1;
-    let onScreen = true;
+    let onScreen = typeof IntersectionObserver !== 'function';
     let pointer: { x: number; y: number } | null = null; // mouse or pen, client coordinates
+    let pointerDirty = false;
     let touchMode = false;
     let hover = -1; // building index under the mouse
     let selected = -1; // building index selected by a first tap
@@ -101,6 +102,14 @@ const RepoCity: React.FC = () => {
     let lifeAt = -1;
     let lifeList: LifeInstance[] | null = null;
     let lifeData: Float32Array | null = null;
+    let shadowScene: Scene | null = null;
+    let shadowTheta = Number.NaN;
+    let blinkScene: Scene | null = null;
+    let blinkState = -1;
+    let lastDrawTheta = Number.NaN;
+    let lastDrawHover = -2;
+    let lastDrawScene: Scene | null = null;
+    let lastDrawLifeAt = -2;
 
     const sceneNow = () => (currentStyle() === 'night' ? night : maquette);
     const active = (): number => (hover >= 0 ? hover : selected >= 0 ? selected : focused);
@@ -172,11 +181,16 @@ const RepoCity: React.FC = () => {
     const render = (): void => {
       if (!sized) return;
       const scene = sceneNow();
-      if (pointer) hover = pickAt(pointer.x, pointer.y);
+      // Re-pick only when the pointer moved or the city actually rotated underneath it.
+      if (pointer && (pointerDirty || theta !== lastDrawTheta || scene !== lastDrawScene)) {
+        hover = pickAt(pointer.x, pointer.y);
+        pointerDirty = false;
+      }
       const a = active();
-      canvas.style.cursor = hover >= 0 ? 'pointer' : 'default';
+      const nextCursor = hover >= 0 ? 'pointer' : 'default';
+      if (canvas.style.cursor !== nextCursor) canvas.style.cursor = nextCursor;
+      const tick = reduce ? 0 : lifeTick(lifeMs);
       if (!reduce) {
-        const tick = lifeTick(lifeMs);
         if (scene !== lifeScene || tick !== lifeAt) {
           lifeScene = scene;
           lifeAt = tick;
@@ -184,10 +198,47 @@ const RepoCity: React.FC = () => {
           lifeData = gl ? lifeInstanceData(lifeList) : null;
         }
       }
+      // When hovered/selected (theta frozen), skip redundant 60fps draws unless life tick, hover, or scene changed.
+      if (
+        !dirty &&
+        theta === lastDrawTheta &&
+        a === lastDrawHover &&
+        scene === lastDrawScene &&
+        lifeAt === lastDrawLifeAt
+      ) {
+        return;
+      }
+      lastDrawTheta = theta;
+      lastDrawHover = a;
+      lastDrawScene = scene;
+      lastDrawLifeAt = lifeAt;
+
       if (gl) {
-        computeLighting(scene, theta, lifeMs);
+        const needShadow = scene !== shadowScene || Math.abs(theta - shadowTheta) >= 0.008;
+        const nextBlink = tick % 12 < 6 ? 1 : 0;
+        const needPal = scene !== blinkScene || nextBlink !== blinkState;
+        if (needShadow) {
+          computeLighting(scene, theta, lifeMs);
+          shadowScene = scene;
+          shadowTheta = theta;
+          blinkScene = scene;
+          blinkState = nextBlink;
+        } else {
+          scene.tones.set(faceTones(theta));
+          if (needPal) {
+            applyBlink(scene, tick);
+            blinkScene = scene;
+            blinkState = nextBlink;
+          }
+        }
         // The GL id of building i is i + 2 (1 is ground, trees and life).
-        gl.draw(scene, theta, view, { hoverId: a >= 0 ? a + 2 : 0, artPx, life: lifeData });
+        gl.draw(scene, theta, view, {
+          hoverId: a >= 0 ? a + 2 : 0,
+          artPx,
+          life: lifeData,
+          uploadShadow: needShadow,
+          uploadPal: needPal || needShadow,
+        });
       } else if (raster && ctx && image) {
         // The software id of building i is i + 1 (0 is ground, trees and life).
         rasterize(scene, theta, lifeMs, raster, { hoverId: a >= 0 ? a + 1 : 0, life: lifeList });
@@ -223,6 +274,7 @@ const RepoCity: React.FC = () => {
       touchMode = false;
       selected = -1;
       pointer = { x: e.clientX, y: e.clientY };
+      pointerDirty = true;
       invalidate();
     };
     const onPointerDown = (e: PointerEvent): void => {

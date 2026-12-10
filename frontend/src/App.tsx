@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useContext, useMemo, useCallback, Suspense } from 'react';
 import { createPortal } from 'react-dom';
-import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Link, useLocation, Location } from 'react-router-dom';
 import './App.css';
 import LoadingScreen from './components/LoadingScreen';
 import SeoMetadata from './components/SeoMetadata';
-import { motion, AnimatePresence, usePresence, useAnimation, useInView as fmUseInView, useReducedMotion } from 'framer-motion';
-import { useAnimationRefresh } from './utils/useAnimationRefresh';
+import { useInView, useReducedMotion } from './utils/motion';
 import { useIsMobile } from './utils/useIsMobile';
 import { hoverStyleHandlers } from './utils/styleHelpers';
 import { SunIcon, MoonIcon, CloseIcon, HamburgerIcon, CopyrightIcon } from './components/Icons';
@@ -21,11 +20,35 @@ import {
   COLOR_SCHEME_KEY,
 } from './utils/colorScheme';
 
-const Home = React.lazy(() => import('./components/pages/Home'));
-const Projects = React.lazy(() => import('./components/pages/Projects'));
-const Contact = React.lazy(() => import('./components/pages/Contact'));
-const Resume = React.lazy(() => import('./components/pages/Resume'));
-const NotFound = React.lazy(() => import('./components/pages/NotFound'));
+const loadHome = () => import('./components/pages/Home');
+const loadProjects = () => import('./components/pages/Projects');
+const loadContact = () => import('./components/pages/Contact');
+const loadResume = () => import('./components/pages/Resume');
+const loadNotFound = () => import('./components/pages/NotFound');
+
+const Home = React.lazy(loadHome);
+const Projects = React.lazy(loadProjects);
+const Contact = React.lazy(loadContact);
+const Resume = React.lazy(loadResume);
+const NotFound = React.lazy(loadNotFound);
+
+const ROUTE_PRELOADERS: Record<string, () => Promise<unknown>> = {
+  '/': loadHome,
+  '/projects': loadProjects,
+  '/contact': loadContact,
+  '/resume': loadResume,
+};
+
+const prefetchedRoutes = new Set<string>();
+export const prefetchRoute = (path: string) => {
+  if (prefetchedRoutes.has(path)) return;
+  const loader = ROUTE_PRELOADERS[path];
+  if (!loader) return;
+  prefetchedRoutes.add(path);
+  loader().catch(() => {
+    prefetchedRoutes.delete(path);
+  });
+};
 
 // Fired from the resolved route, after it has committed layout. The shell stays
 // hidden until then so the footer never paints above an empty main.
@@ -158,21 +181,27 @@ const exitMotion = ({ dir, style }: RouteMotion, visibleTop: number): LayerMotio
 // One page in the route stack. It animates in when it mounts from a navigation; when it leaves,
 // it is pinned where it was on screen (position: fixed) so the window can scroll to the top for
 // the new page without the old one jumping.
-const RouteLayer: React.FC<{ animateIn: boolean; children: React.ReactNode }> = ({ animateIn, children }) => {
-  const [isPresent, safeToRemove] = usePresence();
+const RouteLayer: React.FC<{
+  animateIn: boolean;
+  isPresent: boolean;
+  onExitComplete: () => void;
+  children: React.ReactNode;
+}> = ({ animateIn, isPresent, onExitComplete, children }) => {
   const motionRef = useContext(RouteMotionContext);
   const ref = useRef<HTMLDivElement>(null);
   const animateInRef = useRef(animateIn);
   const enterRef = useRef<Animation | null>(null);
-  const safeToRemoveRef = useRef(safeToRemove);
-  safeToRemoveRef.current = safeToRemove;
+  const onExitCompleteRef = useRef(onExitComplete);
+  onExitCompleteRef.current = onExitComplete;
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !animateInRef.current || typeof el.animate !== 'function') return;
     const { keyframes, options, style } = enterMotion(motionRef.current);
+    el.style.willChange = 'transform, opacity';
     if (style) Object.assign(el.style, style);
     const clear = () => {
+      el.style.removeProperty('will-change');
       if (style) Object.keys(style).forEach((k) => el.style.removeProperty(k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)));
     };
     const anim = el.animate(keyframes, { ...options, fill: 'backwards' });
@@ -187,7 +216,7 @@ const RouteLayer: React.FC<{ animateIn: boolean; children: React.ReactNode }> = 
   useLayoutEffect(() => {
     if (isPresent) return;
     const el = ref.current;
-    const done = () => safeToRemoveRef.current?.();
+    const done = () => onExitCompleteRef.current?.();
     if (!el || typeof el.animate !== 'function') {
       done();
       return;
@@ -210,6 +239,7 @@ const RouteLayer: React.FC<{ animateIn: boolean; children: React.ReactNode }> = 
       width: `${rect.width}px`,
       zIndex: '-1',
       pointerEvents: 'none',
+      willChange: 'transform, opacity',
     });
 
     const { keyframes, options, style } = exitMotion(motionRef.current, -rect.top);
@@ -222,26 +252,46 @@ const RouteLayer: React.FC<{ animateIn: boolean; children: React.ReactNode }> = 
   return <div ref={ref}>{children}</div>;
 };
 
+type LayerEntry = {
+  id: number;
+  pathname: string;
+  location: Location;
+  present: boolean;
+  animateIn: boolean;
+};
+
 const RouteTransitions: React.FC = () => {
   const location = useLocation();
   const { pathname } = location;
-  const reduce = useReducedMotion() ?? false;
+  const reduce = useReducedMotion();
   const isMobile = useIsMobile();
   const prevPathRef = useRef(pathname);
   const motionRef = useRef<RouteMotion>({ dir: 0, style: 'fade' });
+  const nextIdRef = useRef(1);
+  const [layers, setLayers] = useState<LayerEntry[]>(() => [
+    { id: 0, pathname, location, present: true, animateIn: false },
+  ]);
 
-  // Set during render so the leaving and the arriving layer read the same motion in their
-  // layout effects. Same inputs give the same value, so a repeated render is harmless.
-  const navigated = prevPathRef.current !== pathname;
-  if (navigated) {
-    const from = NAV_ORDER.indexOf(prevPathRef.current);
+  const activeLayer = layers.find((l) => l.present);
+  if (!activeLayer || activeLayer.pathname !== pathname) {
+    const fromPath = activeLayer?.pathname ?? prevPathRef.current;
+    const from = NAV_ORDER.indexOf(fromPath);
     const to = NAV_ORDER.indexOf(pathname);
     const dir = from < 0 || to < 0 ? 0 : Math.sign(to - from);
     motionRef.current = {
       dir,
       style: reduce || dir === 0 ? 'fade' : isMobile ? 'stack' : 'axis',
     };
+    const nextId = nextIdRef.current++;
+    setLayers((prev) => [
+      ...prev.map((l) => (l.present ? { ...l, present: false } : l)),
+      { id: nextId, pathname, location, present: true, animateIn: true },
+    ]);
   }
+
+  const removeLayer = useCallback((id: number) => {
+    setLayers((prev) => prev.filter((l) => l.id !== id));
+  }, []);
 
   // Runs after the layers' layout effects, so the leaving page is already pinned.
   useLayoutEffect(() => {
@@ -252,9 +302,14 @@ const RouteTransitions: React.FC = () => {
 
   return (
     <RouteMotionContext.Provider value={motionRef}>
-      <AnimatePresence initial={false}>
-        <RouteLayer key={pathname} animateIn={navigated}>
-          <Routes location={location}>
+      {layers.map((layer) => (
+        <RouteLayer
+          key={layer.id}
+          animateIn={layer.animateIn}
+          isPresent={layer.present}
+          onExitComplete={() => removeLayer(layer.id)}
+        >
+          <Routes location={layer.present ? location : layer.location}>
             <Route path="/" element={<RouteContent><Home /></RouteContent>} />
             <Route path="/projects" element={<RouteContent><Projects /></RouteContent>} />
             <Route path="/contact" element={<RouteContent><Contact /></RouteContent>} />
@@ -262,7 +317,7 @@ const RouteTransitions: React.FC = () => {
             <Route path="*" element={<RouteContent><NotFound /></RouteContent>} />
           </Routes>
         </RouteLayer>
-      </AnimatePresence>
+      ))}
     </RouteMotionContext.Provider>
   );
 };
@@ -289,44 +344,37 @@ export const AnimatedSection: React.FC<AnimatedSectionProps> = ({
   const { canAnimate } = useContext(AnimationContext);
   const shouldReduceMotion = useReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
-  const isInView = fmUseInView(ref, { amount: 0.1, once: true });
-  const controls = useAnimation();
+  const isInView = useInView(ref, { threshold: 0, rootMargin: '0px 0px 40px 0px', once: true });
+  const isVisible = shouldReduceMotion || (canAnimate && isInView);
 
   const offset = 30;
-  const initialShift = (() => {
-    if (shouldReduceMotion) return { x: 0, y: 0 };
+  const hiddenTransform = (() => {
     switch (direction) {
-      case 'up': return { x: 0, y: offset };
-      case 'down': return { x: 0, y: -offset };
-      case 'left': return { x: offset, y: 0 };
-      case 'right': return { x: -offset, y: 0 };
-      default: return { x: 0, y: offset };
+      case 'up': return `translate3d(0, ${offset}px, 0)`;
+      case 'down': return `translate3d(0, -${offset}px, 0)`;
+      case 'left': return `translate3d(${offset}px, 0, 0)`;
+      case 'right': return `translate3d(-${offset}px, 0, 0)`;
+      default: return `translate3d(0, ${offset}px, 0)`;
     }
   })();
 
-  useEffect(() => {
-    if (canAnimate && isInView) {
-      controls.start('visible');
-    }
-  }, [canAnimate, isInView, controls]);
-
-  const variants = {
-    hidden: { opacity: 0, x: initialShift.x, y: initialShift.y },
-    visible: { opacity: 1, x: 0, y: 0 }
-  } as const;
+  const delaySec = (delay ?? 0) / 1000;
 
   return (
-    <motion.div
+    <div
       ref={ref}
       className={className}
-      style={style}
-      initial="hidden"
-      animate={controls}
-      variants={variants}
-      transition={{ duration: 0.5, ease: [0.1, 0.1, 0.1, 0.1], delay: (delay ?? 0) / 1000 }}
+      style={{
+        ...style,
+        opacity: isVisible ? 1 : 0,
+        transform: isVisible ? 'none' : hiddenTransform,
+        transition: shouldReduceMotion
+          ? 'none'
+          : `opacity 0.45s cubic-bezier(0.22, 1, 0.36, 1) ${delaySec}s, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1) ${delaySec}s`,
+      }}
     >
       {children}
-    </motion.div>
+    </div>
   );
 };
 
@@ -616,17 +664,19 @@ export const Navbar: React.FC = () => {
       position: 'fixed', 
       top: isMobile ? '12px' : '16px',
       left: '50%',
-      transform: 'translateX(-50%)',
+      transform: 'translate3d(-50%, 0, 0)',
       width: isMobile ? '97%' : '95%',
       maxWidth: '1200px',
       backgroundColor: colors.transparentBg, 
-      backdropFilter: 'blur(20px)',
+      backdropFilter: 'blur(12px)',
+      WebkitBackdropFilter: 'blur(12px)',
       border: `1px solid ${colors.borderColor}`,
       borderRadius: isMobile ? '16px' : '12px',
       zIndex: 1000,
       padding: isMobile ? '10px 16px' : '12px 24px',
-      transition: 'all 0.3s ease',
-      boxShadow: '0 8px 32px rgba(0, 0, 0, 0.1)'
+      transition: 'background-color 0.2s ease, border-color 0.2s ease',
+      boxShadow: '0 8px 32px rgba(0, 0, 0, 0.1)',
+      contain: 'layout style'
     }}>
       <div ref={navInnerRef} style={{ 
         display: 'flex', 
@@ -688,7 +738,7 @@ export const Navbar: React.FC = () => {
                   textDecoration: 'none',
                   fontWeight: location.pathname === item.to ? '600' : '500',
                   fontSize: isMobile ? '0.95rem' : '1rem',
-                  transition: 'all 0.3s ease',
+                  transition: 'background-color 0.2s ease, color 0.2s ease',
                   padding: isMobile ? '10px 14px' : '8px 16px',
                   minHeight: isMobile ? '44px' : undefined,
                   minWidth: isMobile ? '44px' : undefined,
@@ -698,6 +748,7 @@ export const Navbar: React.FC = () => {
                   textAlign: 'center'
                 }}
                 onMouseEnter={(e) => {
+                  prefetchRoute(item.to);
                   if (location.pathname !== item.to) {
                     e.currentTarget.style.backgroundColor = colors.accentHover;
                     e.currentTarget.style.color = colors.primaryText;
@@ -710,11 +761,13 @@ export const Navbar: React.FC = () => {
                   e.currentTarget.style.color = colors.primaryText;
                 }}
                 onFocus={(e) => {
+                  prefetchRoute(item.to);
                   if (location.pathname !== item.to) {
                     e.currentTarget.style.backgroundColor = colors.accentHover;
                     e.currentTarget.style.color = colors.primaryText;
                   }
                 }}
+                onTouchStart={() => prefetchRoute(item.to)}
                 onBlur={(e) => {
                   e.currentTarget.style.backgroundColor = 'transparent';
                   e.currentTarget.style.color = colors.primaryText;
@@ -822,29 +875,25 @@ export const Navbar: React.FC = () => {
       {needsHamburger && typeof document !== 'undefined' && createPortal(
         <>
           {/* Backdrop - outside the nav to blur the entire page */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: menuOpen ? 1 : 0 }}
-            transition={{ duration: 0.2 }}
+          <div
             aria-hidden="true"
             style={{
               position: 'fixed',
               inset: 0,
+              opacity: menuOpen ? 1 : 0,
               backgroundColor: menuOpen ? 'rgba(0,0,0,0.35)' : 'transparent',
               backdropFilter: menuOpen ? 'blur(6px)' : 'none',
               WebkitBackdropFilter: menuOpen ? 'blur(6px)' : 'none',
               pointerEvents: menuOpen ? 'auto' : 'none',
+              transition: reduceMotion ? 'none' : 'opacity 0.2s ease',
               zIndex: 9998,
             }}
             onClick={closeMenu}
           />
 
           {/* Floating popup menu */}
-          <motion.div
+          <div
             id={MOBILE_MENU_ID}
-            initial={{ opacity: 0, scale: 0.96, y: -8 }}
-            animate={{ opacity: menuOpen ? 1 : 0, scale: menuOpen ? 1 : 0.96, y: menuOpen ? 0 : -8 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             inert={!menuOpen}
             aria-hidden={menuOpen ? undefined : true}
             style={{
@@ -862,6 +911,11 @@ export const Navbar: React.FC = () => {
               border: 'none',
               boxShadow: '0 18px 40px rgba(0,0,0,0.35)',
               zIndex: 9999,
+              opacity: menuOpen ? 1 : 0,
+              transform: menuOpen ? 'translate3d(0, 0, 0) scale(1)' : 'translate3d(0, -8px, 0) scale(0.96)',
+              transition: reduceMotion
+                ? 'none'
+                : 'opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1), transform 0.22s cubic-bezier(0.22, 1, 0.36, 1)',
               pointerEvents: menuOpen ? 'auto' : 'none'
             }}
             role="dialog"
@@ -888,13 +942,7 @@ export const Navbar: React.FC = () => {
               </button>
             </div>
 
-            <motion.ul
-              initial="hidden"
-              animate={menuOpen ? 'visible' : 'hidden'}
-              variants={{
-                hidden: { transition: { staggerChildren: 0.06, staggerDirection: -1 } },
-                visible: { transition: { staggerChildren: 0.06, delayChildren: 0.05, staggerDirection: 1 } }
-              }}
+            <ul
               style={{ listStyle: 'none', margin: 0, padding: '10px', display: 'flex', flexDirection: 'column', gap: '10px' }}
             >
               {[
@@ -903,26 +951,40 @@ export const Navbar: React.FC = () => {
                 { to: '/resume', label: 'Resume' },
                 { to: '/contact', label: 'Contact' }
               ].map((item, index) => (
-                <motion.li key={`menu-${item.to}-${index}`} variants={{ hidden: { opacity: 0, x: 6 }, visible: { opacity: 1, x: 0 } }}>
+                <li
+                  key={`menu-${item.to}-${index}`}
+                  style={{
+                    opacity: menuOpen ? 1 : 0,
+                    transform: menuOpen ? 'translate3d(0, 0, 0)' : 'translate3d(6px, 0, 0)',
+                    transition: reduceMotion
+                      ? 'none'
+                      : `opacity 0.2s ease ${menuOpen ? 0.05 + index * 0.05 : 0}s, transform 0.2s ease ${menuOpen ? 0.05 + index * 0.05 : 0}s`,
+                  }}
+                >
                   <Link
                     to={item.to}
                     aria-current={location.pathname === item.to ? 'page' : undefined}
                     onClick={() => setMenuOpen(false)}
+                    onTouchStart={() => prefetchRoute(item.to)}
+                    onFocus={() => prefetchRoute(item.to)}
                     style={{
                       display: 'block', padding: '14px 16px', borderRadius: '16px', textDecoration: 'none',
                       color: colors.primaryText, backgroundColor: menuPath === item.to ? colors.techBg : colors.transparentBg,
                       fontSize: '1.05rem', fontWeight: 600, border: 'none',
                       transition: 'background-color 0.2s ease'
                     }}
-                    onMouseEnter={(e) => { (e.currentTarget as HTMLAnchorElement).style.backgroundColor = colors.accentHover; }}
+                    onMouseEnter={(e) => {
+                      prefetchRoute(item.to);
+                      (e.currentTarget as HTMLAnchorElement).style.backgroundColor = colors.accentHover;
+                    }}
                     onMouseLeave={(e) => { (e.currentTarget as HTMLAnchorElement).style.backgroundColor = menuPath === item.to ? colors.techBg : colors.transparentBg; }}
                   >
                     {item.label}
                   </Link>
-                </motion.li>
+                </li>
               ))}
-            </motion.ul>
-          </motion.div>
+            </ul>
+          </div>
         </>,
         document.body
       )}
@@ -1059,7 +1121,6 @@ const Footer: React.FC = () => {
 };
 
 function App() {
-  const [fontLoaded, setFontLoaded] = useState(false);
   // Theme state
   // No override means the site follows the system scheme, including live changes.
   const [override, setOverride] = useState<Theme | null>(readOverride);
@@ -1086,7 +1147,7 @@ function App() {
     return () => window.removeEventListener('storage', onStorage);
   }, []);
 
-  const toggleTheme = () => {
+  const toggleTheme = useCallback(() => {
     try {
       document.documentElement.classList.add('theme-transition');
     } catch {}
@@ -1098,7 +1159,7 @@ function App() {
     window.setTimeout(() => {
       try { document.documentElement.classList.remove('theme-transition'); } catch {}
     }, 280);
-  };
+  }, [theme]);
   // Native scroll only — no smooth-scroll library (avoids scroll hijacking / input lag).
   // Show loader only on first visit
   const initialIsLoading = (() => {
@@ -1130,7 +1191,7 @@ function App() {
     if (!initialIsLoading) return Promise.resolve();
     const tasks: Promise<unknown>[] = [];
     // Preload the Home route chunk so the page is interactive the instant the loader lifts.
-    tasks.push(import('./components/pages/Home').catch(() => undefined));
+    tasks.push(loadHome().catch(() => undefined));
     // Hold the loader until that route has actually committed, so the reveal
     // never shows the footer sitting in an empty document.
     tasks.push(contentMounted.promise);
@@ -1144,68 +1205,6 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Global ScrollTrigger refresh orchestrator
-  useAnimationRefresh([]);
-
-  useEffect(() => {
-    const handleScroll = () => {
-      document.body.style.cursor = 'auto';
-      document.body.style.cursor = '';
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-    };
-  }, []);
-
-  useEffect(() => {
-    const checkFont = () => {
-      try {
-        if ('fonts' in document) {
-          document.fonts.ready.then(() => {
-            setFontLoaded(true);
-            document.body.classList.add('font-loaded');
-            document.body.classList.remove('font-loading');
-          });
-          
-          document.fonts.load('1em Bricolage Grotesque').then(() => {
-            setFontLoaded(true);
-            document.body.classList.add('font-loaded');
-            document.body.classList.remove('font-loading');
-          }).catch(() => {
-            setTimeout(() => {
-              setFontLoaded(true);
-              document.body.classList.add('font-loaded');
-              document.body.classList.remove('font-loading');
-            }, 3000);
-          });
-        } else {
-          setTimeout(() => {
-            setFontLoaded(true);
-            document.body.classList.add('font-loaded');
-            document.body.classList.remove('font-loading');
-          }, 2000);
-        }
-      } catch (error) {
-        console.warn('Font loading detection failed:', error);
-        setFontLoaded(true);
-        document.body.classList.add('font-loaded');
-        document.body.classList.remove('font-loading');
-      }
-    };
-
-    document.body.classList.add('font-loading');
-    
-    if (document.readyState === 'complete') {
-      checkFont();
-    } else {
-      window.addEventListener('load', checkFont);
-      return () => window.removeEventListener('load', checkFont);
-    }
-  }, []);
-
   // If the route never commits, reveal anyway so a failed chunk can't leave a blank page.
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -1215,11 +1214,20 @@ function App() {
     return () => window.clearTimeout(timeout);
   }, []);
 
-  const handleLoadingComplete = () => {
+  const handleLoadingComplete = useCallback(() => {
     try { localStorage.setItem('visited', '1'); } catch {}
     setIsLoading(false);
     window.requestAnimationFrame(() => setCanAnimate(true));
-  };
+  }, []);
+
+  const themeContextValue = useMemo(
+    () => ({ theme, colors: palette, toggleTheme }),
+    [theme, palette, toggleTheme]
+  );
+  const animationContextValue = useMemo(
+    () => ({ canAnimate: canAnimate || !isLoading }),
+    [canAnimate, isLoading]
+  );
 
   return (
     <>
@@ -1229,19 +1237,19 @@ function App() {
           whenReady={whenReady}
         />
       )}
-  <ThemeContext.Provider value={{ theme, colors: palette, toggleTheme }}>
-        <AnimationContext.Provider value={{ canAnimate: canAnimate || !isLoading }}>
+      <ThemeContext.Provider value={themeContextValue}>
+        <AnimationContext.Provider value={animationContextValue}>
           <ContentReadyContext.Provider value={markContentReady}>
           <Router>
             <SeoMetadata />
             <RouteAnnouncer />
             <div
-              className={`App ${fontLoaded ? 'font-loaded' : 'font-loading'}`}
+              className="App font-loaded"
               aria-hidden={isLoading || !contentReady || undefined}
               style={{
                 width: '100%',
                 maxWidth: '100%',
-                overflowX: 'hidden',
+                overflowX: 'clip',
                 minHeight: '100dvh',
                 display: 'flex',
                 flexDirection: 'column',

@@ -1,5 +1,5 @@
 html, body {
-  overflow-x: hidden;
+  overflow-x: clip;
   width: 100%;
   max-width: 100%;
 }
@@ -108,7 +108,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
   background-color: var(--timberwolf);
   color: var(--brunswick-green);
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* Match the page background while the shell is still hidden on first paint. */

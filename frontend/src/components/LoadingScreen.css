@@ -16,9 +16,14 @@
   z-index: 9999;
   display: grid;
   place-items: center;
-  transition: opacity 0.7s ease, visibility 0.7s ease;
+  transition: opacity 0.14s cubic-bezier(0.4, 0, 0.2, 1);
   opacity: 1;
   visibility: visible;
+}
+
+.hk-opening--exit {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .hk-opening--fade {

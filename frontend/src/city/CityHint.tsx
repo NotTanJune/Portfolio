@@ -203,9 +203,10 @@ const CityHint: React.FC = () => {
     // No 2D context (jsdom): the markup is the whole hint.
     if (!ctxs[0]) return undefined;
     const reduce = prefersReducedMotion();
-    let seen = true;
+    let seen = typeof IntersectionObserver !== 'function';
     let lastKey = '';
     let raf = 0;
+    let timer = 0;
 
     const draw = (now: number): void => {
       const style = currentStyle();
@@ -226,28 +227,52 @@ const CityHint: React.FC = () => {
       raf = 0;
       if (!wants()) return;
       draw(now);
-      if (!reduce) raf = requestAnimationFrame(frame);
+      if (!reduce && !timer) {
+        const waitMs = CLOCK_MS - (now % CLOCK_MS);
+        timer = window.setTimeout(() => {
+          timer = 0;
+          start();
+        }, Math.max(16, waitMs));
+      }
     };
     const start = (): void => {
       if (!raf && wants()) raf = requestAnimationFrame(frame);
+    };
+    const stop = (): void => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      if (timer) {
+        window.clearTimeout(timer);
+        timer = 0;
+      }
     };
 
     let io: IntersectionObserver | null = null;
     if (typeof IntersectionObserver === 'function') {
       io = new IntersectionObserver((entries) => {
         seen = entries[entries.length - 1].isIntersecting;
-        start();
+        if (seen) start();
+        else stop();
       });
       io.observe(list);
     }
-    const unobserveTheme = observeTheme(() => { lastKey = ''; start(); });
-    document.addEventListener('visibilitychange', start);
+    const unobserveTheme = observeTheme(() => {
+      lastKey = '';
+      start();
+    });
+    const onVisibility = (): void => {
+      if (wants()) start();
+      else stop();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     start();
     return () => {
-      if (raf) cancelAnimationFrame(raf);
+      stop();
       if (io) io.disconnect();
       unobserveTheme();
-      document.removeEventListener('visibilitychange', start);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [touch]);
 

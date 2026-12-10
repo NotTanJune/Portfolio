@@ -1,12 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import axios from 'axios';
 import Contact from './Contact';
-
-jest.mock('axios', () => ({
-  __esModule: true,
-  default: { post: jest.fn() },
-}));
 
 jest.mock('../../App', () => {
   const React = require('react');
@@ -44,20 +38,23 @@ jest.mock('../Turnstile', () => {
   return { __esModule: true, default: Turnstile, TURNSTILE_SITE_KEY: 'test-key' };
 });
 
-const post = axios.post as jest.Mock;
+const fetchMock = jest.fn();
 const WAIT_MESSAGE = /wait at least 30 seconds/i;
 
 let now = 1_000_000;
+const originalFetch = global.fetch;
 
 beforeEach(() => {
   window.scrollTo = jest.fn();
-  post.mockReset();
+  fetchMock.mockReset();
+  global.fetch = fetchMock as unknown as typeof fetch;
   now = 1_000_000;
   jest.spyOn(Date, 'now').mockImplementation(() => now);
   jest.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
+  global.fetch = originalFetch;
   jest.restoreAllMocks();
 });
 
@@ -90,8 +87,8 @@ test('message counter is described by the textarea and tracks length without a l
 });
 
 test('a failed submit does not trigger the 30s cooldown on retry', async () => {
-  post.mockRejectedValueOnce({ response: { data: { message: 'Message too long' } } });
-  post.mockResolvedValueOnce({ data: { message: 'Sent!' } });
+  fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({ message: 'Message too long' }) });
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ message: 'Sent!' }) });
 
   render(<Contact />);
 
@@ -100,19 +97,19 @@ test('a failed submit does not trigger the 30s cooldown on retry', async () => {
     fillAndSubmit();
   });
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Message too long'));
-  expect(post).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 
   now += 1000;
   await act(async () => {
     fillAndSubmit();
   });
-  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   expect(screen.queryByText(WAIT_MESSAGE)).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/message sent/i));
 });
 
 test('a successful submit replaces the form with a confirmation', async () => {
-  post.mockResolvedValue({ data: { message: 'Sent!' } });
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ message: 'Sent!' }) });
 
   render(<Contact />);
 
@@ -129,7 +126,7 @@ test('a successful submit replaces the form with a confirmation', async () => {
 });
 
 test('a successful submit still starts the 30s cooldown', async () => {
-  post.mockResolvedValue({ data: { message: 'Sent!' } });
+  fetchMock.mockResolvedValue({ ok: true, json: async () => ({ message: 'Sent!' }) });
 
   render(<Contact />);
 
@@ -147,5 +144,5 @@ test('a successful submit still starts the 30s cooldown', async () => {
     fillAndSubmit();
   });
   expect(screen.getByRole('alert')).toHaveTextContent(WAIT_MESSAGE);
-  expect(post).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });

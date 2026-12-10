@@ -84,9 +84,20 @@ export interface GLRenderer {
   setScene(scene: Scene): void;
   resize(widthPx: number, heightPx: number): void;
   /** `hoverId` is a GL id (`buildingIndex + 2`) or 0; `artPx` is device pixels per art pixel, the outline width. */
-  draw(scene: Scene, theta: number, view: View, opts: { hoverId: number; artPx: number; life: Float32Array | null }): void;
+  draw(
+    scene: Scene,
+    theta: number,
+    view: View,
+    opts: { hoverId: number; artPx: number; life: Float32Array | null; uploadShadow?: boolean; uploadPal?: boolean },
+  ): void;
   /** One building on its lot plate, or one park, turning about the plate centre. Used by the Projects cards. */
-  drawLot(scene: Scene, target: LotTarget, theta: number, view: View, opts: { life: Float32Array | null }): void;
+  drawLot(
+    scene: Scene,
+    target: LotTarget,
+    theta: number,
+    view: View,
+    opts: { life: Float32Array | null; uploadPal?: boolean },
+  ): void;
   /** Deletes every GL object it created. `loseContext` also releases the context itself; only pass it for a canvas you will discard. */
   dispose(opts?: { loseContext?: boolean }): void;
 }
@@ -180,6 +191,9 @@ interface SceneRes {
   emb: WebGLTexture;
   palBytes: Uint8Array;
   palRows: number;
+  /** Cached instance data for the lot plate (at 0,0) and each park, avoiding per-frame allocations. */
+  plateData: Float32Array;
+  parkData: Float32Array[];
 }
 
 /**
@@ -430,6 +444,8 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GLRenderer | null {
     const palBytes = new Uint8Array(scene.colors.buffer, scene.colors.byteOffset, scene.colors.byteLength);
     const palRows = scene.colors.length / 4;
     const diag = Math.hypot(scene.GW, scene.GD);
+    const plateData = lifeInstanceData([{ model: scene.plate, x: 0, y: 0, z: scene.plate.z0 }]);
+    const parkData = scene.parks.map((p) => lifeInstanceData([{ model: p, x: 0, y: 0, z: p.z0 }]));
     res[scene.key] = {
       scene,
       vao: instVAO(ib, 0),
@@ -447,6 +463,8 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GLRenderer | null {
       emb: makeTexture(4, g.RGBA8, EMBLEM * Math.max(1, nb), EMBLEM, g.RGBA, emb),
       palBytes,
       palRows,
+      plateData,
+      parkData,
     };
   };
 
@@ -468,8 +486,16 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GLRenderer | null {
     return v;
   };
 
-  /** Binds the scene target and uploads what changes per frame: the palette (beacons blink) and the shadows. */
-  const begin = (r: SceneRes, theta: number, view: View, ox: number, oy: number, withShadow: boolean): void => {
+  /** Binds the scene target and uploads what changed: the palette (when beacons blink) and the shadows. */
+  const begin = (
+    r: SceneRes,
+    theta: number,
+    view: View,
+    ox: number,
+    oy: number,
+    withShadow: boolean,
+    withPal: boolean,
+  ): void => {
     g.bindFramebuffer(g.FRAMEBUFFER, fbo);
     g.viewport(0, 0, canvas.width, canvas.height);
     g.enable(g.DEPTH_TEST);
@@ -479,7 +505,7 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GLRenderer | null {
     g.bindTexture(g.TEXTURE_2D, r.atlas);
     g.activeTexture(g.TEXTURE1);
     g.bindTexture(g.TEXTURE_2D, r.pal);
-    g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 4, r.palRows, g.RGBA, g.UNSIGNED_BYTE, r.palBytes);
+    if (withPal) g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, 4, r.palRows, g.RGBA, g.UNSIGNED_BYTE, r.palBytes);
     g.activeTexture(g.TEXTURE2);
     g.bindTexture(g.TEXTURE_2D, r.shadow);
     if (withShadow) g.texSubImage2D(g.TEXTURE_2D, 0, 0, 0, r.scene.GW, r.scene.GD, g.RED, g.UNSIGNED_BYTE, r.scene.shadowMask);
@@ -541,7 +567,7 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GLRenderer | null {
     draw(scene, theta, view, opts) {
       const r = resFor(scene);
       tones.set(scene.tones);
-      begin(r, theta, view, 0, 0, true);
+      begin(r, theta, view, 0, 0, opts.uploadShadow !== false, opts.uploadPal !== false);
       g.bindVertexArray(r.vao);
       g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, r.count);
       drawLife(opts.life);
@@ -551,11 +577,12 @@ export function createGLRenderer(canvas: HTMLCanvasElement): GLRenderer | null {
       const r = resFor(scene);
       const it = target.kind === 'building' ? scene.buildings[target.index] : null;
       tones.set(faceTones(theta));
-      begin(r, theta, view, it ? it.x : 0, it ? it.y : 0, false);
-      // The plate (or park) goes first through the dynamic buffer at z = -2, which is its z0, so it is not applied again.
-      const base: Model = it ? scene.plate : scene.parks[target.kind === 'park' ? target.park : 0];
-      drawLife(lifeInstanceData([{ model: base, x: it ? it.x : 0, y: it ? it.y : 0, z: base.z0 }]));
+      // Draw the plate/park centered at (0,0) with uOrigin = (0,0), then switch uOrigin for the building.
+      begin(r, theta, view, 0, 0, false, opts.uploadPal !== false);
+      const baseData = it ? r.plateData : r.parkData[target.kind === 'park' ? target.park : 0];
+      drawLife(baseData);
       if (it && target.kind === 'building') {
+        g.uniform2f(uOrigin, it.x, it.y);
         g.bindVertexArray(vaoAt(r, r.bFirst[target.index]));
         g.drawArraysInstanced(g.TRIANGLE_STRIP, 0, 4, r.bCount[target.index]);
         g.bindVertexArray(vaoAt(r, r.emb0 + target.index));

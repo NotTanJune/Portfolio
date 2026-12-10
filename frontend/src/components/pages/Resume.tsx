@@ -26,7 +26,7 @@ const Resume: React.FC = () => {
       paddingTop: isMobile ? '100px' : '120px',
       paddingBottom: isMobile ? '60px' : '80px',
       width: '100%',
-      overflowX: 'hidden'
+      overflowX: 'clip'
     }}>
       <div style={{
         maxWidth: '1200px',
@@ -78,7 +78,7 @@ const Resume: React.FC = () => {
               borderRadius: '8px',
               fontWeight: '500',
               fontSize: '0.95rem',
-              transition: 'all 0.3s ease',
+              transition: 'background-color 0.2s ease, transform 0.2s ease',
               boxShadow: '0 2px 4px rgba(0, 0, 0, 0.1)'
             }}
             {...hoverStyleHandlers(
@@ -100,11 +100,13 @@ const Resume: React.FC = () => {
             border: `1px solid ${colors.borderColor}`,
             padding: '20px',
             boxShadow: '0 4px 6px rgba(0, 0, 0, 0.1)',
-            minHeight: embedPdf ? (isMobile ? '500px' : '800px') : undefined
+            minHeight: embedPdf ? (isMobile ? '500px' : '800px') : undefined,
+            contain: 'layout style'
           }}>
           {embedPdf ? (
           <iframe
             src="/resume.pdf#toolbar=1&navpanes=1&scrollbar=1"
+            loading="lazy"
             style={{
               width: '100%',
               height: isMobile ? '500px' : '800px',

@@ -13,6 +13,7 @@
     "dev": "bun run --parallel dev:backend dev:frontend",
     "dev:backend": "cd backend && bun run dev",
     "dev:frontend": "cd frontend && bun run start",
+    "preview": "cd frontend && bun run preview",
     "install:all": "bun install && bun run --parallel install:backend install:frontend install:worker",
     "install:backend": "cd backend && bun install",
     "install:worker": "cd worker && bun install",

@@ -1,15 +1,12 @@
-import React, { useRef, useLayoutEffect, PropsWithChildren } from 'react';
-import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-
-gsap.registerPlugin(ScrollTrigger);
+import React, { useRef, useEffect, PropsWithChildren } from 'react';
+import { useInView, useReducedMotion } from '../utils/motion';
 
 export interface AnimatedContentProps {
   distance?: number; // px
   direction?: 'horizontal' | 'vertical';
   reverse?: boolean;
   duration?: number; // seconds
-  ease?: gsap.TweenVars['ease'];
+  ease?: string;
   initialOpacity?: number;
   animateOpacity?: boolean;
   scale?: number;
@@ -20,13 +17,14 @@ export interface AnimatedContentProps {
   style?: React.CSSProperties;
 }
 
+const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
 const AnimatedContent: React.FC<PropsWithChildren<AnimatedContentProps>> = ({
   children,
   distance = 100,
   direction = 'vertical',
   reverse = false,
   duration = 0.8,
-  ease = 'power3.out',
   initialOpacity = 0,
   animateOpacity = true,
   scale = 1,
@@ -37,85 +35,51 @@ const AnimatedContent: React.FC<PropsWithChildren<AnimatedContentProps>> = ({
   style,
 }) => {
   const ref = useRef<HTMLDivElement | null>(null);
+  const prefersReduced = useReducedMotion();
+  const isMobile = typeof window !== 'undefined' ? window.innerWidth <= 768 : false;
+  const adjDistance = isMobile ? distance * 0.6 : distance;
+  const adjDuration = prefersReduced ? 0 : isMobile ? Math.min(duration, 0.65) : duration;
+  const offset = reverse ? -adjDistance : adjDistance;
+  // Use threshold: 0 so tall containers (e.g. the 20-card Projects grid) trigger as soon as their
+  // top enters the viewport rather than waiting for 10% of a 4,500px+ grid to be visible.
+  // Expand the bottom margin by the initial vertical offset so the pre-reveal translateY doesn't
+  // push the element outside the observer before it triggers.
+  const bottomMargin = direction === 'vertical' && !reverse ? Math.ceil(adjDistance) : 0;
+  const inView = useInView(ref, {
+    threshold: 0,
+    rootMargin: `0px 0px ${bottomMargin}px 0px`,
+    once: true,
+  });
+  const visible = prefersReduced || inView;
 
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
-    // Respect user reduced motion preference
-    const prefersReduced = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    // Mobile adjustments: shorter distance and duration for snappier feel
-    const isMobile = typeof window !== 'undefined' ? window.innerWidth <= 768 : false;
-    const adjDistance = isMobile ? distance * 0.6 : distance;
-    const adjDuration = prefersReduced ? 0 : isMobile ? Math.min(duration, 0.65) : duration;
-
-    const axis = direction === 'horizontal' ? 'x' : 'y';
-    const offset = reverse ? -adjDistance : adjDistance;
-    const startPct = (1 - Math.max(0, Math.min(1, threshold))) * 100; // 0..100
-
-    if (prefersReduced) {
-      // Instantly show (accessibility) and skip ScrollTrigger
-      gsap.set(el, { clearProps: 'all', opacity: 1, scale: 1, x: 0, y: 0 });
-      onComplete?.();
+  useEffect(() => {
+    if (!visible || !onComplete) return;
+    if (adjDuration <= 0) {
+      onComplete();
       return;
     }
+    const timer = window.setTimeout(onComplete, (adjDuration + delay) * 1000);
+    return () => window.clearTimeout(timer);
+  }, [visible, adjDuration, delay, onComplete]);
 
-    gsap.set(el, {
-      [axis]: offset,
-      scale,
-      autoAlpha: animateOpacity ? initialOpacity : 1,
-      force3D: true,
-    });
-
-    const tween = gsap.to(el, {
-      [axis]: 0,
-      scale: 1,
-      autoAlpha: 1,
-      duration: adjDuration,
-      ease,
-      delay,
-  onStart: () => { gsap.set(el, { willChange: 'transform, opacity' }); },
-      onComplete: () => {
-        // Drop will-change to free memory/GPU after animation
-        gsap.set(el, { clearProps: 'willChange' });
-        onComplete?.();
-      },
-      scrollTrigger: {
-        trigger: el,
-        start: `top ${startPct}%`,
-        toggleActions: 'play none none none',
-        once: true,
-        invalidateOnRefresh: true,
-        fastScrollEnd: true,
-        anticipatePin: 0.4,
-      },
-    });
-
-    return () => {
-      // Clean only triggers attached to this element
-      ScrollTrigger.getAll().forEach((st) => {
-        if (st.trigger === el) st.kill();
-      });
-      gsap.killTweensOf(el);
-      if (tween) tween.kill();
-    };
-  }, [
-    distance,
-    direction,
-    reverse,
-    duration,
-    ease,
-    initialOpacity,
-    animateOpacity,
-    scale,
-    threshold,
-    delay,
-    onComplete,
-  ]);
+  const hiddenTransform =
+    direction === 'horizontal'
+      ? `translate3d(${offset}px, 0, 0)${scale !== 1 ? ` scale(${scale})` : ''}`
+      : `translate3d(0, ${offset}px, 0)${scale !== 1 ? ` scale(${scale})` : ''}`;
 
   return (
-    <div ref={ref} className={className} style={style}>
+    <div
+      ref={ref}
+      className={className}
+      style={{
+        ...style,
+        opacity: visible || !animateOpacity ? 1 : initialOpacity,
+        transform: visible ? 'none' : hiddenTransform,
+        transition: prefersReduced
+          ? 'none'
+          : `opacity ${adjDuration}s ${EASE_OUT} ${delay}s, transform ${adjDuration}s ${EASE_OUT} ${delay}s`,
+      }}
+    >
       {children}
     </div>
   );

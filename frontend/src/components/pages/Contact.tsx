@@ -1,17 +1,13 @@
 import React, { useState, useEffect, useContext, useRef, useCallback } from 'react';
-import axios from 'axios';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useIsMobile } from '../../utils/useIsMobile';
 import { inputFocusHandlers, hoverStyleHandlers } from '../../utils/styleHelpers';
 import { SpinnerIcon, SendIcon } from '../Icons';
 import { SOCIAL_LINKS, EMAIL_LINK } from '../../socialLinks';
 import { colors, AnimatedSection, ThemeContext } from '../../App';
 import Turnstile, { TurnstileHandle, TURNSTILE_SITE_KEY } from '../Turnstile';
+import './Contact.css';
 
 const LIMITS = { name: 100, subject: 200, message: 2000 } as const;
-
-// Strong ease-out for the form leaving and the confirmation arriving.
-const EASE_OUT = [0.23, 1, 0.32, 1] as const;
 
 const Contact: React.FC = () => {
   const isMobile = useIsMobile();
@@ -40,9 +36,8 @@ const Contact: React.FC = () => {
   // The card keeps the form's height while it shows the confirmation, so neither card jumps.
   const formCardRef = useRef<HTMLDivElement>(null);
   const [lockedHeight, setLockedHeight] = useState<number | null>(null);
-  const reduceMotion = useReducedMotion() ?? false;
   const isSent = submitStatus === 'success';
-  // AnimatePresence mounts the confirmation only after the form has left, so focus it on mount.
+  // Focus the confirmation heading when it mounts.
   const focusOnMount = useCallback((el: HTMLHeadingElement | null) => el?.focus(), []);
 
   const sendAnother = () => {
@@ -101,7 +96,19 @@ const Contact: React.FC = () => {
         formStartTime: formStartTime
       };
 
-      await axios.post(API_URL, submitData);
+      const response = await fetch(API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(submitData),
+      });
+      if (!response.ok) {
+        let serverMessage: string | undefined;
+        try {
+          const body = await response.json();
+          serverMessage = body?.message;
+        } catch {}
+        throw new Error(serverMessage || 'Failed to send message. Please try again.');
+      }
 
       // Cooldown only after the server accepted the message, so a failed attempt can be retried.
       setLastSubmissionTime(Date.now());
@@ -119,7 +126,7 @@ const Contact: React.FC = () => {
       });
     } catch (error: any) {
       setSubmitStatus('error');
-      const errorMessage = error.response?.data?.message || 'Failed to send message. Please try again.';
+      const errorMessage = error?.message || 'Failed to send message. Please try again.';
       setSubmitMessage(errorMessage);
       console.error('Error sending message:', error);
       // Turnstile tokens are single-use, so every attempt needs a fresh one.
@@ -147,9 +154,10 @@ const Contact: React.FC = () => {
         paddingBottom: isMobile ? '60px' : '100px',
         width: '100%',
         maxWidth: '100vw',
-        overflowX: 'hidden',
-        boxSizing: 'border-box'
-      }}
+        overflowX: 'clip',
+        boxSizing: 'border-box',
+        ['--contact-hover-bg' as string]: colors.accentHover,
+      } as React.CSSProperties}
     >
       <div style={{
         // 1036px grid plus a 24px gutter each side.
@@ -158,7 +166,7 @@ const Contact: React.FC = () => {
         padding: isMobile ? '0 16px' : '0 24px',
         width: '100%',
         boxSizing: 'border-box',
-        overflowX: 'hidden'
+        overflowX: 'clip'
       }}>
         {/* Header */}
         <AnimatedSection direction="up" delay={200}>
@@ -217,17 +225,14 @@ const Contact: React.FC = () => {
             width: '100%',
             minWidth: 0,
             boxSizing: 'border-box',
-            overflowX: 'hidden'
+            overflowX: 'clip',
+            contain: 'layout style'
           }}>
-            <AnimatePresence mode="wait" initial={false}>
             {isSent ? (
-              <motion.div
+              <div
                 key="sent"
                 role="status"
-                initial={{ opacity: 0, transform: reduceMotion ? 'none' : 'scale(0.96)' }}
-                animate={{ opacity: 1, transform: 'scale(1)' }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.25, ease: EASE_OUT }}
+                className="contact-sent-card"
                 style={{
                   flex: 1,
                   display: 'flex',
@@ -239,28 +244,24 @@ const Contact: React.FC = () => {
                   padding: '24px 0'
                 }}
               >
-                <motion.svg
+                <svg
+                  className="contact-sent-icon"
                   width="72"
                   height="72"
                   viewBox="0 0 72 72"
                   aria-hidden="true"
-                  initial={{ transform: reduceMotion ? 'none' : 'scale(0.9)' }}
-                  animate={{ transform: 'scale(1)' }}
-                  transition={{ type: 'spring', duration: 0.5, bounce: 0.2 }}
                 >
                   <circle cx="36" cy="36" r="34" fill={colors.accentHover} stroke={colors.accentText} strokeWidth="2" />
-                  <motion.path
+                  <path
+                    className="contact-sent-check"
                     d="M23 37.5 L32 46 L50 27"
                     fill="none"
                     stroke={colors.accentText}
                     strokeWidth="4"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    initial={{ pathLength: reduceMotion ? 1 : 0 }}
-                    animate={{ pathLength: 1 }}
-                    transition={{ duration: 0.4, delay: 0.15, ease: EASE_OUT }}
                   />
-                </motion.svg>
+                </svg>
                 <h2
                   ref={focusOnMount}
                   tabIndex={-1}
@@ -302,15 +303,9 @@ const Contact: React.FC = () => {
                 >
                   Send another message
                 </button>
-              </motion.div>
+              </div>
             ) : (
-            <motion.div
-              key="form"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0, transform: reduceMotion ? 'none' : 'scale(0.98)' }}
-              transition={{ duration: 0.18, ease: EASE_OUT }}
-            >
+            <div key="form" className="contact-form-enter">
             <div style={{ marginBottom: '30px' }}>
               <h2 style={{
                 fontSize: '1.5rem',
@@ -528,9 +523,8 @@ const Contact: React.FC = () => {
                 {isSubmitting ? <SpinnerIcon size={18} /> : <SendIcon size={18} />}
               </button>
             </form>
-            </motion.div>
+            </div>
             )}
-            </AnimatePresence>
           </div>
 
           {/* Contact Links Card */}
@@ -647,73 +641,6 @@ const Contact: React.FC = () => {
             </div>
           </div>
         </div>
-
-        {/* Mobile Responsive Adjustments */}
-        <style>
-          {`
-            /* General responsive adjustments */
-            .contact-container {
-              padding: 0 20px !important;
-              padding-top: 120px !important;
-              padding-bottom: 80px !important;
-            }
-
-            /* Below 860px the wide form column and the 360px links column no longer both fit: stack them. */
-            @media (max-width: 860px) {
-              .contact-grid {
-                grid-template-columns: 1fr !important;
-                max-width: 600px !important;
-              }
-            }
-
-            /* Tablet and mobile - single column */
-            @media (max-width: 768px) {
-              .contact-container {
-                padding: 0 16px !important;
-                padding-top: 100px !important;
-                padding-bottom: 60px !important;
-              }
-              .contact-grid {
-                grid-template-columns: 1fr !important;
-                gap: 24px !important;
-                max-width: 600px !important;
-              }
-            }
-
-            /* Mobile adjustments */
-            @media (max-width: 480px) {
-              .contact-container {
-                padding: 0 12px !important;
-                padding-top: 80px !important;
-                padding-bottom: 40px !important;
-              }
-              .contact-grid {
-                gap: 20px !important;
-              }
-            }
-
-            @media (hover: hover) and (pointer: fine) {
-              .contact-send-another:hover {
-                background-color: ${colors.accentHover} !important;
-              }
-            }
-
-            /* Scoped fixes for contact page only */
-            .contact-container input,
-            .contact-container textarea,
-            .contact-container button,
-            .contact-container select,
-            .contact-container a {
-              max-width: 100% !important;
-              box-sizing: border-box !important;
-            }
-            /* min-width: 0 stops grid and flex children overflowing without overriding their own max-widths. */
-            .contact-container div {
-              min-width: 0;
-              box-sizing: border-box !important;
-            }
-          `}
-        </style>
         </AnimatedSection>
       </div>
     </div>

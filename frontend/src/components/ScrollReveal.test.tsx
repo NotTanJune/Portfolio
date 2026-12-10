@@ -3,16 +3,6 @@ import React from 'react';
 import { render, screen } from '@testing-library/react';
 import ScrollReveal from './ScrollReveal';
 
-// CRA sets resetMocks, so the stubs are plain functions rather than jest.fn implementations.
-jest.mock('gsap', () => ({
-  gsap: {
-    registerPlugin: () => undefined,
-    fromTo: () => ({ scrollTrigger: null }),
-    set: () => undefined,
-  },
-}));
-jest.mock('gsap/ScrollTrigger', () => ({ ScrollTrigger: {} }));
-
 test('renders an h2 by default', () => {
   render(<ScrollReveal>Hello there</ScrollReveal>);
 

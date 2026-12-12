@@ -29,7 +29,7 @@ const Timeline: React.FC<TimelineProps> = ({ colors, isMobile }) => {
       date: 'December 2026 - Present',
       title: 'AI Management Trainee',
       subtitle: 'Maxify AI',
-      description: 'Building and deploying LLM agents and AI automations across retail, customer service, merchandising, supply chain, and HR—identifying operational bottlenecks, shipping quick-win AI pilots with evaluation dashboards, and leading internal AI workshops.',
+      description: 'Build and deploy LLM agents and AI automations across retail, customer service, merchandising, supply chain, and HR. Work with teams to turn workflow bottlenecks into AI pilots tracked on evaluation dashboards, and run internal AI workshops.',
       logo: '/images/logos/Maxify.svg'
     },
     {

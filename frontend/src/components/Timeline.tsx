@@ -26,6 +26,13 @@ const Timeline: React.FC<TimelineProps> = ({ colors, isMobile }) => {
 
   const professionalCards = [
     {
+      date: 'December 2026 - Present',
+      title: 'AI Management Trainee',
+      subtitle: 'Maxify AI',
+      description: 'Building and deploying LLM agents and AI automations across retail, customer service, merchandising, supply chain, and HR—identifying operational bottlenecks, shipping quick-win AI pilots with evaluation dashboards, and leading internal AI workshops.',
+      logo: '/images/logos/Maxify.svg'
+    },
+    {
       date: 'April 2026 - October 2026',
       title: 'Software Engineering Intern - AI Agents',
       subtitle: 'Bosch',

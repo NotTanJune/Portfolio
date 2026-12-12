@@ -339,7 +339,7 @@ const Home: React.FC = () => {
               margin: '0 auto 50px',
               lineHeight: '1.6'
             }}>
-              I am currently pursuing my MS in Artificial Intelligence from NTU Singapore. I am also looking for full-time opportunities in the AI space, post my experience as an Agentic AI Intern at Bosch.
+              I'm pursuing my MS in Artificial Intelligence at NTU Singapore while building AI automations and LLM agents at Maxify AI, after working on agentic AI and ML systems at Bosch and Ericsson.
             </p>
           </AnimatedSection>
 
